@@ -2,7 +2,6 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
@@ -19,6 +18,7 @@ import {
   GitBranchIcon,
   GitForkIcon,
   LayoutGridIcon,
+  MessageSquareIcon,
   PlusIcon,
   ReplyIcon,
   XIcon,
@@ -40,7 +40,6 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatElapsedDurationLabel, formatRelativeTimeLabel } from "../timestampFormat";
 import type { Project, Thread } from "../types";
-import { useUiStateStore } from "../uiStateStore";
 import {
   useCanStartMissionThread,
   useMissionControlAction,
@@ -56,11 +55,7 @@ import {
 } from "./missionControlData";
 import { MissionChildTitle, MissionControlThreadDialog } from "./MissionControlThreadDialog";
 import { ProjectFavicon } from "./ProjectFavicon";
-import {
-  resolveThreadLastVisitedAt,
-  resolveThreadStatusPill,
-  useThreadJumpHintsVisible,
-} from "./Sidebar.logic";
+import { resolveThreadStatusPill, useThreadJumpHintsVisible } from "./Sidebar.logic";
 import { Button } from "./ui/button";
 import { InputGroup, InputGroupAddon } from "./ui/input-group";
 import { Kbd } from "./ui/kbd";
@@ -353,7 +348,7 @@ function ThreadRow({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { thread, status, timestamp } = item;
+  const { thread, status, timestamp, unread } = item;
   const compact = !onFilter;
   const response = useMissionControlAction(thread);
   const { action, question, requestId } = response;
@@ -368,16 +363,6 @@ function ThreadRow({
   const failed =
     status === "failed" || status === "limited" || (thread.latestRun?.status === "failed" && !live);
   const complete = item.completed;
-  const localVisit = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey(item)]);
-  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localVisit);
-  const unread =
-    item.recentCompletionAt !== null &&
-    (thread.latestRun
-      ? hasUnseenCompletion({ latestRun: thread.latestRun, source: thread.source, lastVisitedAt })
-      : !lastVisitedAt ||
-        // A native child's parent can report completion after the child's last viewable update.
-        Date.parse(lastVisitedAt) <
-          Math.min(Date.parse(item.recentCompletionAt), Date.parse(thread.updatedAt)));
   const unreadLabel = gt`Unread result`;
   const pill = resolveThreadStatusPill({ thread });
   const stateLabel =
@@ -434,6 +419,8 @@ function ThreadRow({
   const currentChildren =
     family?.working.filter(({ status }) => status !== "failed" && status !== "limited") ?? [];
   const activeCount = currentChildren.length;
+  const unreadSideChats = family?.unreadSideChats ?? 0;
+  const sideChatLabel = gt`Unread side chats (${{ count: unreadSideChats }})`;
   const projectButton = onFilter && (
     <Tooltip>
       <TooltipTrigger
@@ -590,12 +577,27 @@ function ThreadRow({
         <div className={cn("relative mt-2 min-w-0", detailColumn)}>
           <button
             type="button"
-            className="flex cursor-pointer items-center gap-1.5 rounded text-xs font-medium text-muted-foreground hover:text-foreground"
+            className="flex cursor-pointer flex-wrap items-center gap-1.5 rounded text-xs font-medium text-muted-foreground hover:text-foreground"
             onClick={() => onOpen(thread)}
             aria-haspopup="dialog"
           >
             <GitForkIcon className="size-3.5" />
             <ChildThreadsLabel groups={family} />
+            {unreadSideChats > 0 && (
+              <SharedTooltipTrigger
+                label={sideChatLabel}
+                render={
+                  <span
+                    role="img"
+                    aria-label={sideChatLabel}
+                    className="inline-flex items-center gap-1 rounded-full bg-info/15 px-1.5 py-0.5 font-semibold text-info-foreground tabular-nums"
+                  />
+                }
+              >
+                <MessageSquareIcon className="size-3" aria-hidden />
+                {unreadSideChats}
+              </SharedTooltipTrigger>
+            )}
             {activeCount > 0 && (
               <span className="text-info-foreground">
                 {gt`Working`} {activeCount}

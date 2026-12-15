@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
-import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedProjectKey,
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
@@ -10,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
 import {
+  hasUnseenCompletion,
   resolveThreadListRowStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -41,13 +47,15 @@ import {
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { environmentQueryDataAtom } from "../state/query";
 import type { Project, Thread } from "../types";
+import { useUiStateStore, type UiThreadState } from "../uiStateStore";
+import { resolveThreadLastVisitedAt } from "./Sidebar.logic";
 
 export interface MissionControlItem {
   readonly thread: Thread;
   readonly project: Project;
   readonly status: ThreadListStatus;
   readonly completed: boolean;
-  readonly recentCompletionAt: string | null;
+  readonly unread: boolean;
   readonly timestamp: string;
   readonly summary: string | null;
 }
@@ -96,13 +104,15 @@ function groupThreads(
   byProject: ReadonlyMap<string, Project>,
   now: number,
   options: {
-    activeParents?: ReadonlySet<string>;
+    localVisits: UiThreadState["threadLastVisitedAtById"];
+    parentActivity?: ReadonlyMap<string, "working" | "recent">;
     nativeChildren?: ReadonlyMap<string, OrchestrationV2Subagent>;
-  } = {},
+  },
 ) {
   const working: MissionControlItem[] = [];
   const recent: MissionControlItem[] = [];
   const older: MissionControlItem[] = [];
+  let unreadSideChats = 0;
   for (const thread of threads) {
     const project = byProject.get(projectKey(thread));
     if (!project || thread.deletedAt !== null) continue;
@@ -128,23 +138,38 @@ function groupThreads(
     const summary = agent?.result || agent?.progress || null;
     const since = toServerClock(thread.environmentId, now) - 86_400_000;
     const recentRun = completedAt && Date.parse(completedAt) > since;
-    const recentCompletionAt = completed && status === "ready" && recentRun ? completedAt : null;
-    const item = { thread, project, timestamp, status, completed, recentCompletionAt, summary };
+    let unread = false;
+    if (completed && status === "ready" && recentRun) {
+      const lastVisitedAt = resolveThreadLastVisitedAt(
+        thread.lastVisitedAt,
+        options.localVisits[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
+      );
+      unread = run
+        ? hasUnseenCompletion({ latestRun: run, source: thread.source, lastVisitedAt })
+        : !lastVisitedAt ||
+          // A native child's parent can report completion after the child's last viewable update.
+          Date.parse(lastVisitedAt) <
+            Math.min(Date.parse(completedAt), Date.parse(thread.updatedAt));
+    }
+    if (unread && thread.lineage.sideChat) unreadSideChats++;
+    const item = { thread, project, timestamp, status, completed, unread, summary };
     const retiredFailure =
       (status === "failed" || status === "limited") &&
       (thread.settledOverride === "settled" || (completedAt && !recentRun));
-    if (
-      (status !== "ready" && !retiredFailure) ||
-      options.activeParents?.has(missionThreadKey(thread))
-    )
-      working.push(item);
-    else if (recentRun) recent.push(item);
+    const activity = options.parentActivity?.get(missionThreadKey(thread));
+    if ((status !== "ready" && !retiredFailure) || activity === "working") working.push(item);
+    else if (recentRun || activity === "recent") recent.push(item);
     else older.push(item);
   }
   working.sort(
     (a, b) => (priority[a.status] ?? 3) - (priority[b.status] ?? 3) || newestFirst(a, b),
   );
-  return { working, recent: recent.sort(newestFirst), older: older.sort(newestFirst) };
+  return {
+    working,
+    recent: recent.sort(newestFirst),
+    older: older.sort(newestFirst),
+    unreadSideChats,
+  };
 }
 
 // Never subscribe to full conversations for a list. Only in-flight batches need a
@@ -215,6 +240,7 @@ export function useMissionControlData(input: {
   const scopedProjects = filteredProject ? [filteredProject] : projects;
   const configs = useServerConfigs();
   const threads = useQuietThreadShells();
+  const localVisits = useUiStateStore((state) => state.threadLastVisitedAtById);
   const byProject = new Map(
     projects.map((p) => [projectKey({ environmentId: p.environmentId, projectId: p.id }), p]),
   );
@@ -245,7 +271,7 @@ export function useMissionControlData(input: {
   }
   const directChildren = indexMissionChildren(threads);
   const childrenByParent = new Map<string, MissionGroups>();
-  const activeParents = new Set<string>();
+  const parentActivity = new Map<string, "working" | "recent">();
   for (const parent of visible) {
     const key = missionThreadKey(parent);
     const direct = directChildren.get(key);
@@ -269,12 +295,13 @@ export function useMissionControlData(input: {
       if (descendants) queue.push(...descendants);
     }
     if (!children.length) continue;
-    const family = groupThreads(children, byProject, now, { nativeChildren });
+    const family = groupThreads(children, byProject, now, { nativeChildren, localVisits });
     childrenByParent.set(key, family);
     if (family.working.some((item) => item.status !== "failed" && item.status !== "limited"))
-      activeParents.add(key);
+      parentActivity.set(key, "working");
+    else if (family.unreadSideChats > 0) parentActivity.set(key, "recent");
   }
-  const groups = groupThreads(visible, byProject, now, { activeParents });
+  const groups = groupThreads(visible, byProject, now, { parentActivity, localVisits });
   const shelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
       environmentIds: [...configs.keys()],
