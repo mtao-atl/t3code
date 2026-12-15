@@ -9,7 +9,7 @@ test(
   WEB,
   async ({ t3, app, screen, browser }) => {
     const project = await t3.project("dashboard");
-    await t3.thread({ project, title: "Restore tabs", messages: ["first"] });
+    const tabs = await t3.thread({ project, title: "Restore tabs", messages: ["first"] });
     await t3.open("/mission-control");
     await screen.getByText("first fixture turn complete", { exact: false }).waitFor();
     const unread = browser.locator("main article").getByRole("img", "Unread result");
@@ -78,11 +78,47 @@ test(
     await expect(sidePane.getByText("Check keyboard navigation", { exact: true })).toBeVisible();
     await screen.getByRole("button", "Back to the list").tap();
     await expect(sideChat).toHaveCount(2);
+    await browser.locator('[role="dialog"] section:nth-of-type(2) article a').nth(1).waitFor();
     await screen.getByRole("link", "Check the tab order", { exact: false }).tap();
     await expect(sideComposer).toHaveText("Keep this draft");
     await sideComposer.press("ControlOrMeta+o");
     await expect(screen.getByRole("button", "Thread actions for Restore tabs")).toBeVisible();
     await screen.getByRole("button", "Control Plane").tap();
+    await runPromise(
+      Effect.gen(function* () {
+        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const family = yield* client["orchestration.getThreadFamily"]({
+          threadId: ThreadId.make(tabs.threadId),
+        });
+        for (const child of family.threads) {
+          if (!child.lineage.sideChat) continue;
+          yield* client["orchestration.dispatchCommand"]({
+            type: "thread.mark-unread",
+            commandId: CommandId.make("scenario:mission:unread:" + child.id),
+            threadId: child.id,
+          });
+        }
+      }).pipe(Effect.scoped),
+    );
+    const sideBadge = browser.locator("main article").getByRole("img", /^Unread side chats/);
+    await expect(sideBadge).toHaveAttribute("aria-label", "Unread side chats (2)");
+    await expect(unread).toHaveCount(0);
+    await app.screenshot("unread-side-chats");
+    await sideBadge.tap();
+    await expect(sideChat).toHaveCount(2);
+    await browser.keyboard.press("Escape");
+    await expect(sideBadge).toHaveAttribute("aria-label", "Unread side chats (2)");
+    for (const title of ["Check the tab order", "Check keyboard navigation"]) {
+      await sideBadge.tap();
+      await screen.getByRole("link", title, { exact: false }).tap();
+      await expect(sidePane.getByText(title, { exact: true })).toBeVisible();
+      await screen.getByRole("button", "Back to the list").tap();
+      await browser.keyboard.press("Escape");
+      if (title === "Check the tab order") {
+        await expect(sideBadge).toHaveAttribute("aria-label", "Unread side chats (1)");
+      }
+    }
+    await expect(sideBadge).toHaveCount(0);
     await browser.locator("main header").getByRole("button", "New thread").tap();
     await browser.locator("main textarea").fill("Investigate startup delays");
     await screen.getByRole("button", "Send").tap();
@@ -146,20 +182,20 @@ test(
     await screen.getByRole("link", "Review sidebar", { exact: false }).tap();
     await browser.locator('[role="dialog"] section:nth-of-type(2) article a').waitFor();
     await expect(screen.getByRole("link", "Render audit", { exact: false })).toBeVisible();
-    const childUnread = browser
-      .locator('[role="dialog"] article')
-      .getByRole("img", "Unread result");
+    const baseline = screen.getByRole("link", "Baseline", { exact: false });
+    const childUnread = baseline.getByRole("img", "Unread result");
     await expect(childUnread).toBeVisible();
     await app.screenshot("subagents");
-    await screen.getByRole("link", "Baseline", { exact: false }).tap();
+    await baseline.tap();
     await screen.getByRole("button", "Back to subagents").waitFor();
     await browser.locator('[role="dialog"] [data-chat-column]').nth(1).waitFor();
     await app.screenshot("selected-child");
     await screen.getByRole("button", "Back to subagents").tap();
-    await screen.getByRole("link", "Baseline", { exact: false }).waitFor();
+    await baseline.waitFor();
     await expect(childUnread).toHaveCount(0);
     await browser.keyboard.press("Escape");
     await app.screenshot("parent-activity");
+    await expect(sideBadge).toHaveCount(0);
     await screen.getByRole("button", "Render audit", { exact: false }).tap();
     await screen.getByRole("button", "Back to subagents").waitFor();
     const titles = browser.locator("main article h3");

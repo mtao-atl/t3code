@@ -23481,6 +23481,7 @@
   "692bbe6f9e9060d4": "Cannot start a thread in this project.",
   "d147c8d2c8dac755": "Open the thread to respond.",
   "0f5b427987aa98b9": "Draft",
+  "d906608ed429665e": ["Unread side chats (", ["count"], ")"],
   "9a726dafca1759f6": "Reply",
   "af20e7940f832ced": "Control Plane",
   "b9a76837f247181c": "No active threads",
