@@ -309,7 +309,14 @@ export function AssistantSelectionToolbar({
         </Button>
       ) : null}
       {onAskInSideChat ? (
-        <Button type="button" size="sm" variant="ghost" disabled={tooLong} onClick={askInSideChat}>
+        <Button
+          data-link-hint-target
+          type="button"
+          size="sm"
+          variant="ghost"
+          disabled={tooLong}
+          onClick={askInSideChat}
+        >
           <MessagesSquareIcon aria-hidden="true" />
           {gt`Ask in side chat`}
         </Button>

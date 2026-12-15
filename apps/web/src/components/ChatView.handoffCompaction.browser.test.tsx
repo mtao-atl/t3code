@@ -91,6 +91,8 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
     router: false,
   });
   await expect.element(page.getByText(`Answer 2 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
   const compactAndSend = page.getByRole("button", { name: "Compact and send" });
   await expect.element(compactAndSend).toBeVisible();
 
@@ -103,7 +105,6 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   // Picking a model leaves the composer's settings menu open.
   await userEvent.keyboard("{Escape}");
 
-  const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await userEvent.type(editor, "keep going");
   await userEvent.keyboard("{Enter}");

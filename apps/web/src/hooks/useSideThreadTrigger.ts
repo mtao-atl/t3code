@@ -28,6 +28,7 @@ export function useSideThreadTrigger() {
     if (!canOpen) return {};
     const mac = isMacPlatform(navigator.platform);
     return {
+      "data-link-hint-target": true,
       onClick: (event: MouseEvent) => open(sideThreadOpenIntentOf(event, mac)),
       // Middle button: keeps the browser's autoscroll from starting under the click.
       onMouseDown: (event: MouseEvent) => {

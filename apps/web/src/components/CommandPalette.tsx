@@ -74,6 +74,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  LayoutGridIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -2092,6 +2093,18 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:mission-control",
+    searchTerms: ["control plane", "mission control", "dashboard", "threads", "agents", "runs"],
+    title: gt`Open Control Plane`,
+    icon: <LayoutGridIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "missionControl.open",
+    run: async () => {
+      await navigate({ to: "/mission-control" });
+    },
+  });
 
   actionItems.push({
     kind: "action",

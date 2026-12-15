@@ -131,6 +131,18 @@ function PreviewPanelShellFrame(
   const rememberFocusOrigin = (event: FocusEvent<HTMLDivElement>) => {
     const from = event.relatedTarget;
     if (from === null || from === lastBlurred.current) return;
+    // A side chat opened with /side should return to Normal mode in its parent.
+    if (
+      from instanceof HTMLElement &&
+      from.matches("[data-vimium] .composer-tiptap") &&
+      event.target.closest("[data-side-chat-pane] [data-vimium]")
+    ) {
+      focusOrigin.current =
+        from
+          .closest("[data-vimium]")
+          ?.querySelector<HTMLElement>('[data-workspace-area="conversation"]') ?? null;
+      return;
+    }
     focusOrigin.current = from instanceof HTMLElement ? from : null;
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- on unmount, returns DOM focus to where it came from if removal dropped it on the body

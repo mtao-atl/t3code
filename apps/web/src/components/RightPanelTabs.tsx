@@ -1214,6 +1214,10 @@ function RightPanelTab(
               }}
               className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-md"
               aria-pressed={props.active || props.selected}
+              data-link-hint-target={
+                (!props.active && (surface.kind === "thread" || surface.kind === "subagents")) ||
+                undefined
+              }
               aria-label={
                 tabActivityState === null
                   ? undefined
@@ -1833,6 +1837,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         render={
                           <Button
                             aria-label={gt`Add panel surface`}
+                            data-link-hint-target
                             className="shrink-0"
                             size="icon-xs"
                             variant="ghost-muted"

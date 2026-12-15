@@ -78,7 +78,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { ArrowUpLeftIcon, ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ArrowUpLeftIcon, ChevronDownIcon, LayoutGridIcon, PlusIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -253,6 +253,7 @@ import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { Button } from "./ui/button";
+import { Kbd } from "./ui/kbd";
 import { SidebarContent, SidebarGroup, SidebarMenuButton, useSidebarMobile } from "./ui/sidebar";
 import { textDirection } from "../textDirection";
 import {
@@ -3610,8 +3611,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       handleThreadContextMenu(threadRef, position, source, true),
   );
 
+  const missionControlActive = routeUtilityPathname === "/mission-control";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
   useEffect(() => {
+    if (missionControlActive) return;
     const onWindowKeyDown = (event: KeyboardEvent, capture: boolean) => {
       if (event.defaultPrevented || event.repeat || isCommandPaletteOpen() || isModelPickerOpen()) {
         return;
@@ -3667,6 +3670,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   }, [
     draftIdByRowKey,
     keybindings,
+    missionControlActive,
     navigateToDraft,
     navigateToThread,
     orderedRowKeys,
@@ -3675,7 +3679,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threadByKey,
   ]);
 
-  const showJumpHints = useThreadJumpHintsVisible(keybindings, routeThreadRef);
+  const showJumpHints =
+    useThreadJumpHintsVisible(keybindings, routeThreadRef) && !missionControlActive;
   const draftJumpLabelById = showJumpHints
     ? new Map(
         listedDraftIds.flatMap((id) => {
@@ -3729,6 +3734,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     shortcutLabelForCommand(keybindings, "chat.new") ??
     (canReuseCurrentProject ? shortcutLabelForCommand(keybindings, "chat.newLocal") : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const missionControlShortcut = shortcutLabelForCommand(keybindings, "missionControl.open");
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
@@ -3746,7 +3752,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )}
         fixedHeader={
           <SidebarGroup
-            className="z-[1]"
+            className="@container z-[1]"
             onBlur={(event) => {
               const next = event.relatedTarget;
               if (
@@ -3794,6 +3800,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            <SidebarMenuButton
+              data-link-hint-target
+              isActive={missionControlActive}
+              aria-current={missionControlActive ? "page" : undefined}
+              onClick={() => {
+                if (isMobile) setOpenMobile(false);
+                void router.navigate({ to: "/mission-control" });
+              }}
+            >
+              <LayoutGridIcon />
+              <span className="truncate">{gt`Control Plane`}</span>
+              {missionControlShortcut && !isMobile ? (
+                <span className="ml-auto hidden @min-[14rem]:flex">
+                  <Kbd aria-hidden>{missionControlShortcut}</Kbd>
+                </span>
+              ) : null}
+            </SidebarMenuButton>
           </SidebarGroup>
         }
       >

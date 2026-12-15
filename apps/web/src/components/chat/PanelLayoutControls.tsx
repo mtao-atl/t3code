@@ -70,6 +70,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       pressed={threadPanelOpen}
       onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
       aria-label={gt`Toggle thread details panel`}
+      data-link-hint-target
       variant="ghost"
       size="sm"
     >
@@ -158,6 +159,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               if (shouldFocusChat) requestWorkspaceContentFocus(ownerDocument);
             }}
             aria-label={gt`Toggle right panel`}
+            data-link-hint-target
             data-right-panel-toggle
             variant="ghost"
             size="sm"
@@ -193,6 +195,7 @@ export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl
         <Toggle
           className="shrink-0 [-webkit-app-region:no-drag]"
           pressed={maximized}
+          data-link-hint-target
           onPressedChange={onToggle}
           aria-label={label}
           variant="ghost"

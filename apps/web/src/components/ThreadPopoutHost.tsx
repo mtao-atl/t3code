@@ -18,6 +18,7 @@ import {
   registerCommands,
   runMainWindowCommand,
 } from "../shortcuts/dispatcher";
+import { installLinkHints } from "../shortcuts/linkHints";
 import { useQuietThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
@@ -72,6 +73,7 @@ const MAIN_WINDOW_COMMANDS = [
   "chat.new",
   "chat.newLocal",
   "chat.newWithoutProject",
+  "missionControl.open",
   "usage.open",
 ] as const satisfies ReadonlyArray<KeybindingCommand>;
 
@@ -102,6 +104,7 @@ function startPopoutWindow(view: Window): () => void {
   };
   const stops = [
     startWorkspaceFocusIn(view.document),
+    installLinkHints(view),
     registerCommands(commands, { view }),
     // Capture phase, so the key also leaves widgets that swallow keys, such as the terminal.
     registerCommands(

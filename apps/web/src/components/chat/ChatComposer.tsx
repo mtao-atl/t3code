@@ -3199,7 +3199,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       cancelHeldSend();
       return true;
     }
-    return composerCommandKeyHandler({
+    const handled = composerCommandKeyHandler({
       keybindings,
       getShortcutContext,
       sendShortcut: settings.sendShortcut,
@@ -3245,6 +3245,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       promptSuggestion: offeredPromptSuggestion,
       dismissPromptSuggestion,
     })(key, event, isTaskItem);
+    // Let the editor dismiss its own menus before leaving Insert mode.
+    if (
+      !handled &&
+      key === "Escape" &&
+      !event.isComposing &&
+      event.keyCode !== 229 &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.shiftKey
+    ) {
+      const column = composerFormRef.current?.closest<HTMLElement>("[data-vimium]");
+      if (column) {
+        column.focus({ preventScroll: true });
+        return true;
+      }
+    }
+    return handled;
   };
 
   const {
@@ -4938,7 +4956,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onPickFiles={addComposerAttachmentsAndFocus}
         />
       ) : null}
-      <div className="relative">
+      <div className="group/vimium relative">
+        <span className="pointer-events-none absolute end-4 top-0 z-10 hidden -translate-y-1/2 rounded border bg-background px-1.5 font-mono text-3xs leading-4 text-muted-foreground uppercase in-data-[vimium]:block group-has-[.composer-tiptap[contenteditable=false]]/vimium:!hidden">
+          <button
+            type="button"
+            data-vimium-mode="normal"
+            onClick={() => composerEditorRef.current?.focus()}
+            className="pointer-events-auto cursor-pointer uppercase hover:text-foreground group-has-[.composer-tiptap:focus]/vimium:hidden"
+          >
+            {gt`Normal`} · <kbd className="lowercase">i</kbd>
+          </button>
+          <span
+            data-vimium-mode="insert"
+            className="hidden text-foreground group-has-[.composer-tiptap:focus]/vimium:inline"
+          >
+            {gt`Insert`} · <kbd>Esc</kbd>
+          </span>
+        </span>
         <div
           data-chat-composer-main-surface="true"
           className={composerMainSurfaceClassName(composerProviderState.composerFrameClassName)}

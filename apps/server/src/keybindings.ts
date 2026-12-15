@@ -110,6 +110,13 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly add?: KeybindingRule;
   readonly replaceWith?: KeybindingRule;
 }> = [
+  // The saved, unconditional editor shortcut would outrank the new preview shortcut.
+  {
+    id: "missionControl.openMainThread:mod+o",
+    match: { key: "mod+o", command: "editor.openFavorite" },
+    add: defaultKeybinding("missionControl.openMainThread", "mod+o"),
+    replaceWith: defaultKeybinding("editor.openFavorite", "mod+o"),
+  },
   {
     id: "thread.next:ctrl+tab",
     match: { key: "ctrl+tab", command: "thread.recent.next", when: "isDesktop" },
@@ -566,9 +573,10 @@ const make = Effect.gen(function* () {
       const matchedDefaults = pendingLateDefaults.filter(({ match }) =>
         customConfig.some((entry) => isSameKeybindingRule(entry, match)),
       );
-      for (const { add } of matchedDefaults) {
+      for (const { match, add } of matchedDefaults) {
+        // New commands are handled above. Only sibling shortcuts need a separate backfill.
         if (
-          add &&
+          add?.command === match.command &&
           !customConfig.some(
             (entry) =>
               hasSameShortcutContext(entry, add) ||

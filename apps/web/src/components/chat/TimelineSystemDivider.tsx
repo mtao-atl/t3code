@@ -57,6 +57,7 @@ export function TimelineSystemDivider(props: {
         <SharedTooltipTrigger
           render={
             <WorkLogButton
+              data-link-hint-target
               aria-label={props.actionLabel}
               onClick={props.onAction}
               icon={icon}

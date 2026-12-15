@@ -940,6 +940,7 @@ export interface ProjectionStoreV2Shape {
   /** Titles of the given threads that exist, archived ones included. */
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
+    runExcerptIds?: Readonly<Record<ThreadId, RunId>>,
   ) => Effect.Effect<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>, ProjectionStoreV2Error>;
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
@@ -1743,6 +1744,9 @@ const shellIndexLineage = (row: {
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeRowIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.Number)));
+const encodeRunExcerptIds = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Record(ThreadId, RunId)),
+);
 // Bucket sizes must match the `>> 10` / `>> 26` trigger shifts in 161_TimelineHistoryReadIndexes.ts.
 const ORDINAL_FINE_BUCKET_SIZE = 1024;
 const ORDINAL_FINE_BUCKETS_PER_COARSE = 65_536;
@@ -13366,19 +13370,46 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getThreadLinkMetadata = Effect.fn("ProjectionStore.getThreadLinkMetadata")(function* (
       threadIds: ReadonlyArray<ThreadId>,
+      runExcerptIds?: Readonly<Record<ThreadId, RunId>>,
     ) {
       if (threadIds.length === 0) return {};
+      // Keep message bodies out of shell snapshots. Only the requested run's newest
+      // assistant message supplies text, even when a newer prompt is queued.
+      const excerpt =
+        runExcerptIds === undefined
+          ? sql``
+          : sql`, (
+        SELECT substr(coalesce(m.search_text, json_extract(m.payload_json, '$.text')), 1, 280)
+        FROM orchestration_v2_projection_messages m
+        WHERE m.message_id = (
+          SELECT candidate.message_id FROM orchestration_v2_projection_messages candidate
+            INDEXED BY orchestration_v2_projection_messages_run_idx
+          WHERE candidate.run_id = requested.value AND candidate.thread_id = t.thread_id
+            AND candidate.role = 'assistant' AND t.archived_at IS NULL
+          ORDER BY candidate.created_at DESC, candidate.message_id DESC
+          LIMIT 1
+        )
+      ) AS excerpt`;
       const rows = yield* sql<{
         readonly thread_id: ThreadId;
         readonly title: string;
         readonly project_id: ProjectId;
+        readonly excerpt?: string | null;
       }>`
-        SELECT thread_id, title, project_id
-        FROM orchestration_v2_projection_threads
-        WHERE deleted_at IS NULL AND thread_id IN ${sql.in(threadIds)}
+        SELECT t.thread_id, t.title, t.project_id ${excerpt}
+        FROM orchestration_v2_projection_threads t
+        ${runExcerptIds === undefined ? sql`` : sql`LEFT JOIN json_each(${encodeRunExcerptIds(runExcerptIds)}) requested ON requested.key = t.thread_id`}
+        WHERE t.deleted_at IS NULL AND t.thread_id IN ${sql.in(threadIds)}
       `;
       return Object.fromEntries(
-        rows.map((row) => [row.thread_id, { title: row.title, projectId: row.project_id }]),
+        rows.map((row) => [
+          row.thread_id,
+          {
+            title: row.title,
+            projectId: row.project_id,
+            ...(row.excerpt ? { runExcerpt: row.excerpt } : {}),
+          },
+        ]),
       );
     }, Effect.mapError(shellSnapshotReadError));
 

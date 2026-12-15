@@ -213,6 +213,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       Effect.gen(function* () {
         const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
         yield* writeKeybindingsConfig(keybindingsConfigPath, [
+          { key: "mod+o", command: "editor.openFavorite" },
           { key: "mod+shift+y", command: "terminal.toggle" },
           { key: "mod+shift+r", command: "script.run-tests.run" },
           { key: "mod+shift+b", command: "script.custom-panel.run" },
@@ -228,6 +229,17 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
 
         const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
         const byCommand = new Map(persisted.map((entry) => [entry.command, entry]));
+        assert.deepEqual(
+          persisted.filter((rule) => rule.key === "mod+o"),
+          [
+            {
+              key: "mod+o",
+              command: "missionControl.openMainThread",
+              when: "missionControlPreview",
+            },
+            { key: "mod+o", command: "editor.openFavorite", when: "!missionControlPreview" },
+          ],
+        );
 
         const persistedToggle = byCommand.get("terminal.toggle");
         assert.isNotNull(persistedToggle);

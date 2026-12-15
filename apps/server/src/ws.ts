@@ -3702,7 +3702,7 @@ const layerWsRpc = (
           [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (input) =>
             getOrchestrationV2ArchivedShellSnapshot(input),
           [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: (input) =>
-            threadManagement.getThreadLinkMetadata(input.threadIds).pipe(
+            threadManagement.getThreadLinkMetadata(input.threadIds, input.runExcerptIds).pipe(
               Effect.mapError(
                 (cause) =>
                   new OrchestrationV2GetShellSnapshotError({

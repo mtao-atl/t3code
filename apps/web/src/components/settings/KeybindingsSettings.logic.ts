@@ -26,6 +26,8 @@ import {
   shortcutConflictKey,
   shortcutForContext,
   shortcutKeyFromEvent,
+  threadJumpIndexFromCommand,
+  threadTraversalDirectionFromCommand,
 } from "../../keybindings";
 import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 import { isMacPlatform } from "../../lib/utils";
@@ -278,6 +280,7 @@ const KEYBINDING_GROUPS = [
       "commandPalette",
       "filePicker",
       "projectSearch",
+      "missionControl",
       "editor",
     ],
   },
@@ -426,7 +429,13 @@ export function commandMatchesQuery(
   query: string,
   resolve: MessageResolver = mSource,
 ): boolean {
-  return matchesSearchQuery(`${command} ${commandLabel(command, resolve)}`, query);
+  if (matchesSearchQuery(`${command} ${commandLabel(command, resolve)}`, query)) return true;
+  return (
+    (command === "rightPanel.new" ||
+      threadTraversalDirectionFromCommand(command) !== null ||
+      threadJumpIndexFromCommand(command) !== null) &&
+    matchesSearchQuery(resolve(msg("Control Plane")), query)
+  );
 }
 
 const shortcutSearchAliases = new Map([
@@ -478,8 +487,7 @@ export function filterKeybindingRows(
   if (/^\+|\+\s*\+|[⌘⌃⌥⇧]\s*\+$/.test(textQuery)) shortcutTokens.push("+");
   return rows.filter((row) => {
     return (
-      matches(row.command) ||
-      matches(commandLabel(row.command, resolve)) ||
+      commandMatchesQuery(row.command, query, resolve) ||
       matches(row.key) ||
       (row.binding !== null &&
         (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
@@ -572,6 +580,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "sidebar.toggle": msg("Sidebar: Toggle"),
   "navigation.back": msg("Navigation: Back"),
   "navigation.forward": msg("Navigation: Forward"),
+  "navigation.linkHints": msg("Show link hints"),
   "terminal.toggle": msg("Terminal: Toggle"),
   "terminal.split": msg("Terminal: Split"),
   "terminal.splitVertical": msg("Terminal: Split Vertical"),
@@ -594,6 +603,8 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "commandPalette.toggle": msg("Command Palette: Toggle"),
   "filePicker.toggle": msg("File Picker: Toggle"),
   "projectSearch.toggle": msg("Project Search: Toggle"),
+  "missionControl.open": msg("Open Control Plane"),
+  "missionControl.openMainThread": msg("Open main thread from Control Plane"),
   "usage.open": msg("Usage: Toggle"),
   "theme.select": msg("Theme: Select"),
   "appearance.cycle": msg("Appearance: Cycle"),
