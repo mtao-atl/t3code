@@ -2,6 +2,7 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
@@ -39,6 +40,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatElapsedDurationLabel, formatRelativeTimeLabel } from "../timestampFormat";
 import type { Project, Thread } from "../types";
+import { useUiStateStore } from "../uiStateStore";
 import {
   useCanStartMissionThread,
   useMissionControlAction,
@@ -54,11 +56,16 @@ import {
 } from "./missionControlData";
 import { MissionChildTitle, MissionControlThreadDialog } from "./MissionControlThreadDialog";
 import { ProjectFavicon } from "./ProjectFavicon";
-import { resolveThreadStatusPill, useThreadJumpHintsVisible } from "./Sidebar.logic";
+import {
+  resolveThreadLastVisitedAt,
+  resolveThreadStatusPill,
+  useThreadJumpHintsVisible,
+} from "./Sidebar.logic";
 import { Button } from "./ui/button";
 import { InputGroup, InputGroupAddon } from "./ui/input-group";
 import { Kbd } from "./ui/kbd";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { SidebarInset } from "./ui/sidebar";
 import { Textarea } from "./ui/textarea";
 import { toastManager } from "./ui/toast";
@@ -361,6 +368,17 @@ function ThreadRow({
   const failed =
     status === "failed" || status === "limited" || (thread.latestRun?.status === "failed" && !live);
   const complete = item.completed;
+  const localVisit = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey(item)]);
+  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localVisit);
+  const unread =
+    item.recentCompletionAt !== null &&
+    (thread.latestRun
+      ? hasUnseenCompletion({ latestRun: thread.latestRun, source: thread.source, lastVisitedAt })
+      : !lastVisitedAt ||
+        // A native child's parent can report completion after the child's last viewable update.
+        Date.parse(lastVisitedAt) <
+          Math.min(Date.parse(item.recentCompletionAt), Date.parse(thread.updatedAt)));
+  const unreadLabel = gt`Unread result`;
   const pill = resolveThreadStatusPill({ thread });
   const stateLabel =
     status === "limited"
@@ -501,11 +519,24 @@ function ThreadRow({
         <div className="flex flex-wrap items-baseline gap-x-2">
           <h3
             className={cn(
-              "line-clamp-2 font-medium wrap-anywhere",
+              "line-clamp-2 wrap-anywhere",
+              unread ? "font-semibold" : "font-medium",
               working && !compact ? "text-base" : "text-sm",
             )}
             dir="auto"
           >
+            {unread && (
+              <SharedTooltipTrigger
+                label={unreadLabel}
+                render={
+                  <span
+                    role="img"
+                    aria-label={unreadLabel}
+                    className="relative z-10 me-1.5 inline-block size-2 rounded-full bg-info align-middle"
+                  />
+                }
+              />
+            )}
             {compact ? <MissionChildTitle thread={thread} /> : thread.title}
           </h3>
           {!working && !complete && <span className={cn("text-xs", tone)}>{stateLabel}</span>}

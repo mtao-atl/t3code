@@ -47,6 +47,7 @@ export interface MissionControlItem {
   readonly project: Project;
   readonly status: ThreadListStatus;
   readonly completed: boolean;
+  readonly recentCompletionAt: string | null;
   readonly timestamp: string;
   readonly summary: string | null;
 }
@@ -125,9 +126,10 @@ function groupThreads(
       thread.updatedAt;
     const completed = (run?.status ?? agentStatus) === "completed";
     const summary = agent?.result || agent?.progress || null;
-    const item = { thread, project, timestamp, status, completed, summary };
     const since = toServerClock(thread.environmentId, now) - 86_400_000;
     const recentRun = completedAt && Date.parse(completedAt) > since;
+    const recentCompletionAt = completed && status === "ready" && recentRun ? completedAt : null;
+    const item = { thread, project, timestamp, status, completed, recentCompletionAt, summary };
     const retiredFailure =
       (status === "failed" || status === "limited") &&
       (thread.settledOverride === "settled" || (completedAt && !recentRun));

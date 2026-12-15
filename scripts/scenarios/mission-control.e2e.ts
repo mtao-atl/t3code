@@ -12,6 +12,8 @@ test(
     await t3.thread({ project, title: "Restore tabs", messages: ["first"] });
     await t3.open("/mission-control");
     await screen.getByText("first fixture turn complete", { exact: false }).waitFor();
+    const unread = browser.locator("main article").getByRole("img", "Unread result");
+    await expect(unread).toBeVisible();
     await screen.getByRole("button", "Reply").tap();
     await screen.getByRole("textbox", "Restore tabs").fill("Keep pinned tabs");
     await app.screenshot("quick-reply");
@@ -20,8 +22,10 @@ test(
     await app.screenshot("thread-island");
     await browser.keyboard.press("Escape");
     await screen.getByRole("textbox", "Restore tabs").waitFor();
+    await expect(unread).toHaveCount(0);
     await screen.getByRole("button", "Send").tap();
     await screen.getByText("second fixture turn complete", { exact: false }).waitFor();
+    await expect(unread).toBeVisible();
     await browser.locator("main article a").tap();
     await expect(screen.getByText("Keep pinned tabs")).toBeVisible();
     await expect(screen.getByRole("button", "Open side chat")).toHaveCount(0);
@@ -142,6 +146,10 @@ test(
     await screen.getByRole("link", "Review sidebar", { exact: false }).tap();
     await browser.locator('[role="dialog"] section:nth-of-type(2) article a').waitFor();
     await expect(screen.getByRole("link", "Render audit", { exact: false })).toBeVisible();
+    const childUnread = browser
+      .locator('[role="dialog"] article')
+      .getByRole("img", "Unread result");
+    await expect(childUnread).toBeVisible();
     await app.screenshot("subagents");
     await screen.getByRole("link", "Baseline", { exact: false }).tap();
     await screen.getByRole("button", "Back to subagents").waitFor();
@@ -149,6 +157,7 @@ test(
     await app.screenshot("selected-child");
     await screen.getByRole("button", "Back to subagents").tap();
     await screen.getByRole("link", "Baseline", { exact: false }).waitFor();
+    await expect(childUnread).toHaveCount(0);
     await browser.keyboard.press("Escape");
     await app.screenshot("parent-activity");
     await screen.getByRole("button", "Render audit", { exact: false }).tap();
