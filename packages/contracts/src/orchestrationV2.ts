@@ -4758,9 +4758,13 @@ export const OrchestrationV2GetThreadTitlesInput = Schema.Struct({
 /** Titles of the requested threads that exist, archived ones included. Deleted and unknown ids are absent. */
 export const OrchestrationV2ThreadTitles = Schema.Record(ThreadId, Schema.String);
 
+export const THREAD_RUN_EXCERPT_BATCH_SIZE = 50;
+
 export const OrchestrationV2ThreadLinkMetadata = Schema.Struct({
   title: Schema.String,
   projectId: Schema.NullOr(ProjectId),
+  /** Only requested by lists showing a run summary. Absent on older servers. */
+  runExcerpt: Schema.optionalKey(Schema.String),
 });
 export type OrchestrationV2ThreadLinkMetadata = typeof OrchestrationV2ThreadLinkMetadata.Type;
 
@@ -5390,7 +5394,12 @@ export const OrchestrationV2RpcSchemas = {
     output: OrchestrationV2ThreadTitles,
   },
   getThreadLinkMetadata: {
-    input: OrchestrationV2GetThreadTitlesInput,
+    input: Schema.Struct({
+      ...OrchestrationV2GetThreadTitlesInput.fields,
+      runExcerptIds: Schema.optionalKey(
+        Schema.Record(ThreadId, RunId).check(Schema.isMaxProperties(THREAD_RUN_EXCERPT_BATCH_SIZE)),
+      ),
+    }),
     output: Schema.Record(ThreadId, OrchestrationV2ThreadLinkMetadata),
   },
   getWorktreeThreadIds: {

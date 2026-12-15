@@ -3372,6 +3372,57 @@ it.effect("reads message ordinals through their index", () =>
   messageOrdinalsReadThroughTheirIndex.pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "bounds thread link excerpts to the requested thread and run's latest assistant text",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:excerpts");
+      const other = ThreadId.make("thread:other");
+      const runId = RunId.make("run:excerpts");
+      yield* store.apply(recordsThreadCreated(threadId));
+      yield* store.apply(recordsThreadCreated(other));
+      for (const [second, role, text] of [
+        [1, "assistant", "Earlier progress"],
+        [2, "assistant", "x".repeat(1_000)],
+        [3, "user", "Follow-up prompt"],
+      ] as const) {
+        const at = recordsAt(second);
+        yield* store.apply({
+          id: EventId.make(`event:excerpt:${second}`),
+          type: "message.updated",
+          threadId,
+          occurredAt: at,
+          payload: {
+            id: MessageId.make(`message:excerpt:${second}`),
+            threadId,
+            runId,
+            role,
+            text,
+            nodeId: null,
+            createdBy: role === "assistant" ? "agent" : "user",
+            creationSource: role === "assistant" ? "provider" : "web",
+            attachments: [],
+            streaming: false,
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+      }
+      const rows = yield* store.getThreadLinkMetadata([threadId, other], {
+        [threadId]: runId,
+        [other]: runId,
+      });
+      assert.equal(rows[threadId]?.runExcerpt, "x".repeat(280));
+      assert.isUndefined(rows[other]?.runExcerpt);
+      assert.isUndefined((yield* store.getThreadLinkMetadata([threadId]))[threadId]?.runExcerpt);
+      const next = yield* store.getThreadLinkMetadata([threadId], {
+        [threadId]: RunId.make("run:next"),
+      });
+      assert.isUndefined(next[threadId]?.runExcerpt);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 const assertProjectScopedShells = Effect.fn("assertProjectScopedShells")(function* (
   suffix: string,
 ) {

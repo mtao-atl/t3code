@@ -61,12 +61,11 @@ const loadThreadLinkMetadata = Effect.fn("orchestration.loadThreadLinkMetadata")
   const titles = yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.getThreadTitles, {
     threadIds,
   });
-  return Object.fromEntries(
-    Object.entries(titles).map(([id, title]) => [
-      id,
-      { title, projectId: null } satisfies OrchestrationV2ThreadLinkMetadata,
-    ]),
-  );
+  const metadata: Readonly<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>> =
+    Object.fromEntries(
+      Object.entries(titles).map(([id, title]) => [id, { title, projectId: null }]),
+    );
+  return metadata;
 });
 
 class ThreadLinkRequest extends Request.Class<

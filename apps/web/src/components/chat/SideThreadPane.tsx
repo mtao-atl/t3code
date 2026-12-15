@@ -83,6 +83,7 @@ export function SubagentPaneHeader(props: {
               variant="ghost-muted"
               size="icon-xs"
               aria-label={gt`Back to subagents`}
+              data-link-hint-target
               onClick={props.onBackToSubagents}
             >
               <ArrowLeftIcon />
@@ -107,6 +108,7 @@ export function SubagentPaneHeader(props: {
               variant="ghost-muted"
               size="icon-xs"
               aria-label={gt`Open in main view`}
+              data-link-hint-target
               onClick={props.onOpenInMainView}
             >
               <ArrowUpRightIcon />
@@ -117,7 +119,13 @@ export function SubagentPaneHeader(props: {
         />
       ) : null}
       {props.onClose ? (
-        <Button variant="ghost-muted" size="icon-xs" aria-label={gt`Close`} onClick={props.onClose}>
+        <Button
+          data-link-hint-target
+          variant="ghost-muted"
+          size="icon-xs"
+          aria-label={gt`Close`}
+          onClick={props.onClose}
+        >
           <XIcon />
         </Button>
       ) : null}
@@ -356,6 +364,7 @@ export default function SideThreadPane(props: {
                 variant="ghost"
                 size="xs"
                 aria-disabled={!canAddToChat || undefined}
+                data-link-hint-target
                 onClick={addToChat}
               >
                 <T>Add to chat</T>
@@ -381,6 +390,7 @@ export default function SideThreadPane(props: {
             variant="ghost"
             size="icon-xs"
             aria-label={gt`Close side chat`}
+            data-link-hint-target
             onClick={props.onClose}
           >
             <XIcon />

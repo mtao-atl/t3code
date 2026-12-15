@@ -225,7 +225,7 @@ import {
 } from "../session-logic";
 import { type LegendListRef } from "@legendapp/list/react";
 import { useThreadChatGitStatus, useWorkspaceVisit } from "../hooks/useWorkspaceRevision";
-import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";
+import { DEFAULT_INTERACTION_MODE, type ChatMessage, type Thread } from "../types";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useTheme } from "../hooks/useTheme";
 import { copyActiveReference } from "../lib/copyThreadReference";
@@ -270,6 +270,7 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
+import { registerCommands } from "../shortcuts/dispatcher";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
@@ -535,8 +536,9 @@ type ChatViewProps =
       onDiffPanelOpen?: () => void;
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
-      /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
-      embedded?: SideChatParentPanel;
+      /** The host owns the workspace UI. Control Plane has no terminal or diff panel. */
+      embedded?: SideChatParentPanel | "mission-control";
+      onPreviewSideChatOpened?: ((sideChat: Thread) => void) | undefined;
       routeKind: "server";
       draftId?: never;
     }
@@ -552,8 +554,6 @@ type ChatViewProps =
     };
 
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
-
-const ignoreComposerFocus = () => {};
 
 function createPromptHistoryReader(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -631,9 +631,12 @@ export default function ChatView(props: ChatViewProps) {
     onDiffPanelOpen,
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
-    embedded: parentPanel,
+    embedded: host,
   } = props;
-  const embedded = parentPanel !== undefined;
+  const embedded = host !== undefined;
+  const onPreviewSideChatOpened =
+    props.routeKind === "server" ? props.onPreviewSideChatOpened : undefined;
+  const parentPanel = host === "mission-control" ? undefined : host;
   const view = useOwnerWindow();
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.
@@ -2062,6 +2065,8 @@ export default function ChatView(props: ChatViewProps) {
   // Git's HEAD commit, or on its branch from a server that does not send the commit.
   const filesHead = gitStatusQuery.data?.headSha ?? gitStatusQuery.data?.refName ?? null;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const vimium =
+    !isCoarsePointer && shortcutLabelForCommand(keybindings, "navigation.linkHints") !== null;
   const backgroundThread = use(BackgroundThreadContext);
   const ownerDocument = view.document;
   const scriptKeybindings =
@@ -2631,12 +2636,23 @@ export default function ChatView(props: ChatViewProps) {
     setTimelineAnchor,
   });
 
+  const previewSideChat = host === "mission-control" && serverThread?.lineage.sideChat === true;
+  const focusThreadOnOpen = useStableCallback(() => {
+    if (isCoarsePointer) return;
+    if (!vimium) return focusComposerStable();
+    // Keep Normal mode while directing the next Insert command to the opened side chat.
+    if (previewSideChat) {
+      workspaceLayoutElement
+        ?.querySelector<HTMLElement>("[data-vimium]")
+        ?.focus({ preventScroll: true });
+    }
+  });
   useFocusComposerOnThreadOpen(
     activeThreadRef,
     workspaceLayoutElement,
-    !embedded,
+    !embedded || (previewSideChat && (vimium || !serverThread.latestRun)),
     terminalUiState.terminalOpen,
-    isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
+    focusThreadOnOpen,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer
@@ -2645,6 +2661,7 @@ export default function ChatView(props: ChatViewProps) {
       embedded ||
       !activeThread?.id ||
       terminalUiState.terminalOpen ||
+      vimium ||
       isMobileViewport ||
       isCoarsePointer
     ) {
@@ -2690,6 +2707,7 @@ export default function ChatView(props: ChatViewProps) {
     isCoarsePointer,
     isMobileViewport,
     terminalUiState.terminalOpen,
+    vimium,
     view,
   ]);
 
@@ -3375,6 +3393,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const findStepRef = useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
+    vimium,
     embedded,
     composerElement: composerOverlayElement,
     keybindings,
@@ -3493,7 +3512,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;
   // Side chats do not nest or start from subagents, and older servers would fork a listed thread.
   const sideChatsOffered =
-    !embedded &&
+    (!embedded || onPreviewSideChatOpened !== undefined) &&
     // A pop-out shows one conversation.
     !poppedOut &&
     canOperateThread &&
@@ -3502,6 +3521,7 @@ export default function ChatView(props: ChatViewProps) {
     serverConfig?.environment.capabilities.sideChats === true;
   const sideChat = useSideChat({
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
+    onOpened: onPreviewSideChatOpened,
     readSettings: () => ({
       runtimeMode,
       modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
@@ -3540,6 +3560,29 @@ export default function ChatView(props: ChatViewProps) {
                   ? gt`Available once the thread's worktree is set up.`
                   : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
+  const canOpenPreviewSideChat =
+    onPreviewSideChatOpened !== undefined && sideChat.available && sideChatDisabledReason === null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only the preview parent owns the new-tab shortcut, even when focus is in a child.
+  useEffect(() => {
+    if (!canOpenPreviewSideChat) return;
+    return registerCommands(
+      {
+        "rightPanel.new": (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) openSideChatStable();
+        },
+      },
+      {
+        capture: true,
+        context: () => ({ rightPanelOpen: true, missionControlPreview: true }),
+        when: (event) =>
+          event.target instanceof Element &&
+          event.target.closest('[role="dialog"]')?.hasAttribute("data-control-plane-preview") ===
+            true,
+      },
+    );
+  }, [canOpenPreviewSideChat, openSideChatStable]);
   // The citation goes to the side chat's own draft, unsent; this thread's draft stays as it is.
   const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
     sideChat.openDraft(formatAssistantCitationForComposer(citation)),
@@ -4182,10 +4225,13 @@ export default function ChatView(props: ChatViewProps) {
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
+          vimium && "outline-none",
           rightPanelMaximized ? "w-0 flex-none" : "flex-1",
         )}
         data-chat-column-maximized-away={rightPanelMaximized ? "true" : "false"}
         data-chat-column
+        data-vimium={vimium || undefined}
+        tabIndex={vimium ? -1 : undefined}
         style={
           {
             "--chat-header-height": embedded ? "0px" : "var(--workspace-topbar-height)",
@@ -4317,7 +4363,7 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onAskAssistantTextInSideChat: askInSideChatStable }
                     : {})}
                   onReplyToResponse={replyToResponseStable}
-                  {...(activeProject && !runsOutsideHostCheckout
+                  {...(host !== "mission-control" && activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
                   isWorking={isWorking}
@@ -4377,7 +4423,9 @@ export default function ChatView(props: ChatViewProps) {
                   routeThreadKey={displayedTimelineKey}
                   displayThreadKey={displayedTimelineKey}
                   announceTurnStatus={!isProviderSubagent}
-                  onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
+                  {...(host === "mission-control"
+                    ? {}
+                    : { onOpenToolDiff: parentPanel?.openToolDiff ?? onOpenToolDiffStable })}
                   {...(canForkInView ? { onForkFromRun: onForkFromRunStable } : {})}
                   onOpenThread={onOpenRelatedThreadStable}
                   subagentRequests={subagentRequests}

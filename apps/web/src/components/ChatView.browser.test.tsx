@@ -456,6 +456,7 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   });
   const editor = page.getByTestId("composer-editor");
   await expect.element(editor.getByRole("button", { name: /#7/ })).toBeVisible();
+  await page.getByRole("button", { name: /Normal · i/i }).click();
   await expect.element(editor).toHaveFocus();
 
   await insertText("/");

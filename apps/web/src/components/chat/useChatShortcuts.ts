@@ -121,6 +121,7 @@ function selectedThreadFindQuery(doc: Document, threadKey: string): string {
 
 interface ChatShortcutsInput {
   readonly enabled: boolean;
+  readonly vimium?: boolean;
   /**
    * A side chat inside another chat handles its pane's find and queue, composer chords, and
    * the popups it portals out via a capture listener on `window`, while keeping Escape find
@@ -234,7 +235,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       return cachedShortcutContext;
     };
 
-    if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
+    if (!input.vimium && !inSideChatPane && shouldTypeToFocusComposer(event)) {
       const shortcutContext = getShortcutContext();
       const claimsCiteSelection =
         (event.view?.document ?? document).querySelector(

@@ -6,6 +6,7 @@ import { threadPopoutWindow } from "../threadPopoutStore";
 import { isShadowRootOfAnyWindow } from "./ownerWindow";
 
 const AREA_SELECTOR = "[data-workspace-area]";
+const VIMIUM_CONVERSATION = '[data-vimium] [data-workspace-area="conversation"]';
 // Excludes non-modal notifications and non-dialog popups; recovery focuses only open dialogs.
 const DIALOG_SELECTOR =
   '[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]:not([aria-modal="false"]), [aria-modal="true"], dialog[open]';
@@ -230,7 +231,8 @@ export function createWorkspaceFocusController(doc: Document) {
     );
     const area =
       name === "content"
-        ? (areas.find((element) => element.dataset.workspaceArea === "composer") ??
+        ? (areas.find((element) => element.matches(VIMIUM_CONVERSATION)) ??
+          areas.find((element) => element.dataset.workspaceArea === "composer") ??
           areas.find(
             (element) =>
               element.dataset.workspaceArea === "pull-requests" || element.matches("main"),
@@ -255,9 +257,17 @@ export function createWorkspaceFocusController(doc: Document) {
     // of claiming focus on the tab strip before the useful controls mount.
     if (content?.length === 0) return false;
     if (!selector && content?.some((node) => node.contains(doc.activeElement))) return true;
-    if (selector) {
-      const target = area.querySelector<HTMLElement>(selector);
-      if (!target || !isWorkspaceElementVisible(target)) return false;
+    const target = selector ? area.querySelector<HTMLElement>(selector) : null;
+    if (selector && (!target || !isWorkspaceElementVisible(target))) return false;
+    // Opening or switching side chats should leave Vimium in Normal mode.
+    if (name === "panel" && (!target || target.matches('[contenteditable="true"]'))) {
+      const pane = target?.closest("[data-side-chat-pane]") ?? surface;
+      const conversation = areas.find(
+        (element) => pane?.contains(element) && element.matches(VIMIUM_CONVERSATION),
+      );
+      if (conversation) return focusArea(conversation, false);
+    }
+    if (target) {
       target.focus({ preventScroll: true });
       return doc.activeElement === target;
     }
