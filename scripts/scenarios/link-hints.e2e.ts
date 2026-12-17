@@ -92,15 +92,18 @@ test(
     await browser.keyboard.press("Escape");
     await browser.keyboard.press("f");
     await pressHint(card);
-    await browser.locator('[role="dialog"] [data-chat-column]').waitFor();
+    const pane = "[data-control-plane-preview]";
+    const previewSelector = pane + ' [data-testid="composer-editor"]';
+    const preview = browser.locator(previewSelector);
+    await preview.waitFor();
     await browser.keyboard.press("f");
-    await app.screenshot("popup-hints");
-    await expect(hints).toHaveCount(2);
+    await app.screenshot("preview-hints");
+    await hints.nth(1).waitFor();
     await browser.keyboard.press("Escape");
     await expect(hints).toHaveCount(0);
-    await browser.locator('[role="dialog"]').waitFor();
-    const preview = browser.locator('[role="dialog"] [data-testid="composer-editor"]');
-    await preview.tap();
+    await expect(preview).toBeVisible();
+    await browser.keyboard.press("f");
+    await pressHint(previewSelector);
     await browser.keyboard.type("first draft");
     await expect(insert).toBeVisible();
     await browser.keyboard.press("Escape");
@@ -108,7 +111,7 @@ test(
     await expect(preview).toBeVisible();
     await expect(preview).toContainText("first draft");
     await browser.keyboard.press("Escape");
-    await expect(browser.locator('[role="dialog"]')).toHaveCount(0);
+    await expect(preview).toHaveCount(0);
     await browser.locator(card).tap();
     await preview.waitFor();
     await browser.keyboard.press("i");
@@ -116,7 +119,7 @@ test(
     await expect(preview).toContainText("first draftxyz");
     await browser.keyboard.press("Escape");
     await browser.keyboard.press("f");
-    await pressHint('[role="dialog"] a[aria-label="Open in main view"]');
+    await pressHint(pane + ' a[aria-label="Open in main view"]');
     await screen.getByRole("button", "Thread actions for Restore saved tabs").waitFor();
     await editor.waitFor();
     await browser.locator("[data-thread-details-card]").waitFor();
@@ -172,7 +175,7 @@ test(
     await expect(hints).toHaveCount(0);
     await browser.keyboard.press("F8");
     await pressHint(card);
-    await browser.locator('[role="dialog"] [data-chat-column]').waitFor();
+    await preview.waitFor();
     // The scenarios share a server, including its keybindings.
     await t3.open("/settings/keybindings");
     await screen.getByLabel("Search keybindings").fill(label);

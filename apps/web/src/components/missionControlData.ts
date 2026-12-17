@@ -297,8 +297,7 @@ export function useMissionControlData(input: {
     if (!children.length) continue;
     const family = groupThreads(children, byProject, now, { nativeChildren, localVisits });
     childrenByParent.set(key, family);
-    if (family.working.some((item) => item.status !== "failed" && item.status !== "limited"))
-      parentActivity.set(key, "working");
+    if (family.working.length > 0) parentActivity.set(key, "working");
     else if (family.unreadSideChats > 0) parentActivity.set(key, "recent");
   }
   const groups = groupThreads(visible, byProject, now, { parentActivity, localVisits });

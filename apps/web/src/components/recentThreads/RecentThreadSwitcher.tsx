@@ -5,13 +5,25 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import { threadSearchRecency } from "@t3tools/client-runtime/state/thread-search";
 import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import { movedThreadCopyKeys } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts";
-import { isMacPlatform } from "@t3tools/shared/keybindings";
+import {
+  movedThreadCopyKeys,
+  resolveListedAncestorThreadRef,
+} from "@t3tools/client-runtime/state/threads";
+import {
+  isListedThreadLineage,
+  type EnvironmentMachineKind,
+  type KeybindingCommand,
+  type ProjectIconColor,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { isMacPlatform, type ShortcutEventLike } from "@t3tools/shared/keybindings";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
@@ -19,8 +31,18 @@ import { type AtomRegistry } from "effect/reactivity";
 import { use, useId, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 
-import { resolveShortcutCommand } from "../../keybindings";
+import {
+  findStepFromShortcut,
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+} from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
+import { cn } from "../../lib/utils";
+import {
+  groupIconColor,
+  PROJECT_ICON_COLORS,
+  projectIconColorClassName,
+} from "../../projectIconColors";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { registerCommands } from "../../shortcuts/dispatcher";
@@ -56,21 +78,39 @@ import {
   type SwitcherOpen,
   type SwitcherResult,
 } from "./recentThreadSwitcher.logic";
-import { recentThreadList } from "./recentThreadVisits.logic";
+import {
+  mainChatVisits,
+  RECENT_MAIN_CHAT_LIMIT,
+  recentThreadList,
+} from "./recentThreadVisits.logic";
 import {
   readThreadVisits,
   recordThreadVisit,
+  setRecentMainChatsOpener,
   setRecentThreadSwitcherOpen,
 } from "./recentThreadVisitsStore";
 
 const SHOW_DELAY_MS = 200;
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 
+/** Every recent thread as a list, or only main chats as preview cards. */
+type SwitcherMode = "threads" | "mainChats";
+
+const MODE_COMMANDS: Record<SwitcherMode, ReadonlySet<KeybindingCommand>> = {
+  threads: new Set(["thread.recent.next", "thread.recent.previous"]),
+  mainChats: new Set(["thread.recentMain.next"]),
+};
+
 interface SwitcherView {
   readonly open: SwitcherOpen;
+  readonly mode: SwitcherMode;
+  /** The modifier the switcher lasts while held; null when its button opened it. */
+  readonly holdKey: "Control" | "Meta" | null;
   // Read once, when the switcher opens.
   readonly now: string;
 }
+
+type SwitcherOpening = Omit<SwitcherView, "open">;
 
 type Dispatch = (event: SwitcherEvent) => void;
 
@@ -88,6 +128,17 @@ function takeEvent(event: KeyboardEvent) {
   event.stopImmediatePropagation();
 }
 
+const withoutShift = (event: KeyboardEvent): ShortcutEventLike => ({
+  type: event.type,
+  key: event.key,
+  code: event.code,
+  metaKey: event.metaKey,
+  ctrlKey: event.ctrlKey,
+  altKey: event.altKey,
+  shiftKey: false,
+  getModifierState: (key) => event.getModifierState(key),
+});
+
 function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.AtomRegistry) {
   let view: SwitcherView | null = null;
   let showTimer: ReturnType<typeof setTimeout> | null = null;
@@ -96,16 +147,33 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   const listeners = new Set<() => void>();
 
   // Persisted, non-archived, non-hidden, non-moved threads (includes subagents opened in main view).
-  const openableThreadKeys = () => {
+  const openableThreads = () => {
     const active = registry
       .get(environmentThreadShells.visibleThreadShellsAtom)
       .filter((t) => t.archivedAt === null);
     const moved = movedThreadCopyKeys(active);
-    return new Set(
-      active
-        .filter((t) => !moved.has(threadKey(scopeThreadRef(t.environmentId, t.id))))
+    return {
+      active,
+      openable: active.filter((t) => !moved.has(threadKey(scopeThreadRef(t.environmentId, t.id)))),
+    };
+  };
+  const openableThreadKeys = () => new Set(openableThreads().openable.map(threadKeyOf));
+
+  // Side chats, subagents, delegated tasks and workflow steps count as the main chat they belong to.
+  const mainChats = () => {
+    const { active, openable } = openableThreads();
+    const keys = new Set(
+      openable
+        .filter((t) => isListedThreadLineage(t.lineage) && t.delegatedFrom == null)
         .map(threadKeyOf),
     );
+    const mainChatOf = (key: string) => {
+      const ref = parseScopedThreadKey(key);
+      if (ref === null) return null;
+      const main = scopedThreadKey(resolveListedAncestorThreadRef(ref, active));
+      return keys.has(main) ? main : null;
+    };
+    return { keys, mainChatOf };
   };
 
   const routeThreadRef = () => resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
@@ -116,8 +184,8 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     void router.navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   };
 
-  const apply = (result: SwitcherResult, now = view?.now ?? "") => {
-    view = result.state === null ? null : { open: result.state, now };
+  const apply = (result: SwitcherResult, opening: SwitcherOpening | null = view) => {
+    view = result.state === null || opening === null ? null : { ...opening, open: result.state };
     setRecentThreadSwitcherOpen(view !== null);
     for (const listener of listeners) listener();
     if (view === null) {
@@ -135,16 +203,41 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     if (view !== null) apply(updateSwitcher(view.open, event));
   };
 
-  const readList = (backwards: boolean) => {
-    const { keys, ownCount } = recentThreadList(readThreadVisits(), openableThreadKeys(), () =>
-      registry.get(environmentThreadShells.liveNavigationThreadShellsAtom).map((thread) => ({
-        key: threadKeyOf(thread),
-        // Not `threadSearchSubject`: its cache holds one subject per shell, the palette's.
-        recentUse: threadRecentUse(threadSearchRecency(thread)),
-      })),
+  const fillCandidates = () =>
+    registry.get(environmentThreadShells.liveNavigationThreadShellsAtom).map((thread) => ({
+      key: threadKeyOf(thread),
+      // Not `threadSearchSubject`: its cache holds one subject per shell, the palette's.
+      recentUse: threadRecentUse(threadSearchRecency(thread)),
+    }));
+
+  const readList = (mode: SwitcherMode, backwards: boolean) => {
+    // The latest location already names a switch that has not resolved yet, so a quick second
+    // tap sees where the first went.
+    if (mode === "mainChats") {
+      const main = mainChats();
+      const { keys, ownCount } = recentThreadList(
+        mainChatVisits(readThreadVisits(), main.mainChatOf),
+        main.keys,
+        fillCandidates,
+        RECENT_MAIN_CHAT_LIMIT,
+      );
+      // Covered unless the window is on the first main chat or one of its side threads.
+      const routeRef = resolveThreadRouteRef(
+        router.matchRoutes(router.latestLocation).at(-1)?.params ?? {},
+      );
+      const current = routeRef
+        ? main.mainChatOf(scopedThreadKey(routeRef))
+        : document.querySelector<HTMLElement>("[data-control-plane-preview]")?.dataset
+            .controlPlanePreview;
+      const covered = keys[0] === undefined || current !== keys[0];
+      return { keys, options: { backwards, covered, ownCount } };
+    }
+    const { keys, ownCount } = recentThreadList(
+      readThreadVisits(),
+      openableThreadKeys(),
+      fillCandidates,
     );
-    // The first row is covered unless the window is on its thread. The latest location already
-    // names a switch that has not resolved yet, so a quick second tap sees where the first went.
+    // The first row is covered unless the window is on its thread.
     const firstRef = keys[0] === undefined ? null : parseScopedThreadKey(keys[0]);
     const covered =
       firstRef === null || !isThreadRoutePathname(router.latestLocation.pathname, firstRef);
@@ -153,39 +246,76 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
 
   const onKeyDown = (event: KeyboardEvent) => {
     takeEvent(event);
-    const command = resolveShortcutCommand(event, registry.get(primaryServerKeybindingsAtom), {
-      matchCommand: (candidate) =>
-        candidate === "thread.recent.next" || candidate === "thread.recent.previous",
-      readContext: () => ({
-        ...threadShortcutContext(routeThreadRef()),
-        editableFocus: isEditableFocused(event.target),
-      }),
-    });
-    const switcherEvent = switcherKeyEvent(event, command);
+    if (view === null) return true;
+    const commands = MODE_COMMANDS[view.mode];
+    const resolve = (press: ShortcutEventLike) =>
+      resolveShortcutCommand(press, registry.get(primaryServerKeybindingsAtom), {
+        matchCommand: (candidate) => commands.has(candidate),
+        readContext: () => ({
+          ...threadShortcutContext(routeThreadRef()),
+          editableFocus: isEditableFocused(event.target),
+        }),
+      });
+    const command = resolve(event);
+    const unshiftedCommand =
+      command === null && event.shiftKey ? resolve(withoutShift(event)) : null;
+    const { holdKey } = view;
+    const released = holdKey !== null && !(holdKey === "Meta" ? event.metaKey : event.ctrlKey);
+    const switcherEvent = switcherKeyEvent(
+      { key: event.key, shiftKey: event.shiftKey, released },
+      command,
+      unshiftedCommand,
+    );
     if (switcherEvent !== null) dispatch(switcherEvent);
     return true;
   };
 
-  const open = (event: KeyboardEvent, backwards: boolean) => {
-    if (isCommandPaletteOpen() || document.querySelector(MODAL_SELECTOR) !== null) return false;
-    takeEvent(event);
-    const list = readList(backwards);
-    // Only Ctrl is held for the list; any other binding switches at once.
-    if (!event.ctrlKey) {
-      const target = tapTarget(list.keys, list.options);
-      if (target !== null) navigateTo(target);
-      return;
-    }
-    apply(openSwitcher(list.keys, list.options), new Date().toISOString());
+  const show = (list: ReturnType<typeof readList>, opening: SwitcherOpening) => {
+    apply(openSwitcher(list.keys, list.options), opening);
     if (view === null) return;
     // Capture scopes run newest first, so this one beats any a component (the composer's stash)
     // registered since mount.
     releaseKeys = registerCommands({}, { capture: true, onKeyDown });
-    showTimer = setTimeout(() => dispatch({ type: "show" }), SHOW_DELAY_MS);
+  };
+
+  const open = (event: KeyboardEvent, mode: SwitcherMode, backwards = false) => {
+    if (isCommandPaletteOpen() || document.querySelector(MODAL_SELECTOR) !== null) return false;
+    // Find owns Mod+G throughout its pane, including after focus returns to the composer.
+    if (mode === "mainChats" && findStepFromShortcut(event) !== null) {
+      const pane =
+        event.target instanceof Element ? event.target.closest("[data-side-chat-pane]") : null;
+      const bar = document.querySelector("[data-thread-find-bar]:not([inert] *)");
+      if (bar && bar.closest("[data-side-chat-pane]") === pane) return false;
+    }
+    takeEvent(event);
+    const list = readList(mode, backwards);
+    // Only Ctrl, or Command for main chats, is held for the list; any other binding switches at once.
+    const holdKey = event.ctrlKey
+      ? "Control"
+      : mode === "mainChats" && event.metaKey
+        ? "Meta"
+        : null;
+    if (holdKey === null) {
+      const target = tapTarget(list.keys, list.options);
+      if (target !== null) navigateTo(target);
+      return;
+    }
+    show(list, { mode, holdKey, now: new Date().toISOString() });
+    if (view !== null) showTimer = setTimeout(() => dispatch({ type: "show" }), SHOW_DELAY_MS);
+  };
+
+  const openMainChats = () => {
+    if (view !== null) return;
+    show(readList("mainChats", false), {
+      mode: "mainChats",
+      holdKey: null,
+      now: new Date().toISOString(),
+    });
+    dispatch({ type: "show" });
   };
 
   const onKeyUp = (event: KeyboardEvent) => {
-    if (event.key === "Control") dispatch({ type: "commit" });
+    if (view !== null && event.key === view.holdKey) dispatch({ type: "commit" });
   };
   const onBlur = () => dispatch({ type: "cancel" });
   // Once shown, the list's own backdrop takes outside presses.
@@ -205,8 +335,9 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
       ),
       registerCommands(
         {
-          "thread.recent.next": (event) => open(event, false),
-          "thread.recent.previous": (event) => open(event, true),
+          "thread.recent.next": (event) => open(event, "threads"),
+          "thread.recent.previous": (event) => open(event, "threads", true),
+          "thread.recentMain.next": (event) => open(event, "mainChats"),
         },
         {
           capture: true,
@@ -218,8 +349,10 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     window.addEventListener("keyup", onKeyUp, true);
     window.addEventListener("blur", onBlur);
     window.addEventListener("pointerdown", onPointerDown, true);
+    setRecentMainChatsOpener(openMainChats);
     return () => {
       for (const dispose of disposers) dispose();
+      setRecentMainChatsOpener(null);
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("pointerdown", onPointerDown, true);
@@ -241,7 +374,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   return { subscribe, getSnapshot: () => view, dispatch };
 }
 
-/** With a Ctrl shortcut, a tap switches threads and a hold shows the list. */
+/** Tap to switch back, or hold to show the thread list or main chat cards. */
 export function RecentThreadSwitcher() {
   const router = useRouter();
   const registry = use(RegistryContext);
@@ -255,7 +388,11 @@ export function RecentThreadSwitcher() {
           screen readers often skip a live region that arrives already holding text. */}
       <div ref={setLiveRegion} aria-live="polite" aria-atomic="true" className="sr-only" />
       {view?.open.shown ? (
-        <RecentThreadList view={view} liveRegion={liveRegion} dispatch={switcher.dispatch} />
+        view.mode === "mainChats" ? (
+          <RecentMainChatCards view={view} liveRegion={liveRegion} dispatch={switcher.dispatch} />
+        ) : (
+          <RecentThreadList view={view} liveRegion={liveRegion} dispatch={switcher.dispatch} />
+        )
       ) : null}
     </>
   );
@@ -338,21 +475,24 @@ function RecentThreadList(props: {
   );
 }
 
-function RecentThreadRow(props: {
+interface SwitcherEntryProps {
   readonly threadKey: string;
   readonly index: number;
   readonly view: SwitcherView;
   readonly projectLookups: ReturnType<typeof useProjectLookups>;
   readonly environmentLabelById: ReadonlyMap<string, string>;
-  readonly environmentMachineById: ReadonlyMap<string, EnvironmentMachineKind>;
-  readonly providerEntriesByEnvironment: ReadonlyMap<
-    string,
-    ReadonlyMap<string, SidebarProviderEntry>
-  >;
   readonly liveRegion: HTMLElement | null;
   readonly dispatch: Dispatch;
-}) {
-  const { threadKey, index, view, dispatch } = props;
+}
+
+/** What a row and a card both show and read out; null for a thread gone since the list opened. */
+function useSwitcherEntry({
+  threadKey,
+  index,
+  view,
+  projectLookups,
+  environmentLabelById,
+}: SwitcherEntryProps) {
   const thread = useQuietThreadShell(parseScopedThreadKey(threadKey));
   const gt = useGT();
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
@@ -360,8 +500,9 @@ function RecentThreadRow(props: {
   const current = index === 0 && !view.open.covered;
   const selected = index === view.open.highlight;
   const projectKey = `${thread.environmentId}:${thread.projectId}`;
-  const project = props.projectLookups.projectByKey.get(projectKey) ?? null;
-  const environmentLabel = props.environmentLabelById.get(thread.environmentId) ?? null;
+  const project = projectLookups.projectByKey.get(projectKey) ?? null;
+  const fallbackProjects = projectLookups.projectIconFallbacksByKey.get(projectKey) ?? [];
+  const environmentLabel = environmentLabelById.get(thread.environmentId) ?? null;
   const { status, topStatus } = resolveSidebarThreadStatus(
     thread,
     resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt),
@@ -378,6 +519,33 @@ function RecentThreadRow(props: {
   ]
     .filter(Boolean)
     .join(", ");
+  return {
+    thread,
+    project,
+    fallbackProjects,
+    environmentLabel,
+    status,
+    topStatus,
+    current,
+    selected,
+    spoken,
+  };
+}
+
+function RecentThreadRow(
+  props: SwitcherEntryProps & {
+    readonly environmentMachineById: ReadonlyMap<string, EnvironmentMachineKind>;
+    readonly providerEntriesByEnvironment: ReadonlyMap<
+      string,
+      ReadonlyMap<string, SidebarProviderEntry>
+    >;
+  },
+) {
+  const { index, dispatch } = props;
+  const gt = useGT();
+  const entry = useSwitcherEntry(props);
+  if (entry === null) return null;
+  const { thread, project, environmentLabel, status, topStatus, current, selected, spoken } = entry;
 
   return (
     <div
@@ -397,7 +565,7 @@ function RecentThreadRow(props: {
       {project ? (
         <ProjectFavicon
           project={project}
-          fallbackProjects={props.projectLookups.projectIconFallbacksByKey.get(projectKey) ?? []}
+          fallbackProjects={entry.fallbackProjects}
           className="size-4 shrink-0"
         />
       ) : null}
@@ -439,6 +607,182 @@ function RecentThreadRow(props: {
             />
           </span>
         </span>
+      </span>
+      {selected && props.liveRegion ? createPortal(spoken, props.liveRegion) : null}
+    </div>
+  );
+}
+
+const HOLD_KEY_LABELS = { Meta: "⌘", Control: "⌃" } as const;
+
+function RecentMainChatCards(props: {
+  readonly view: SwitcherView;
+  readonly liveRegion: HTMLElement | null;
+  readonly dispatch: Dispatch;
+}) {
+  const { open, holdKey } = props.view;
+  const headingId = useId();
+  const gt = useGT();
+  const projectLookups = useProjectLookups();
+  const environmentLabelById = new Map(
+    useEnvironmentIdentities().map((environment) => [environment.environmentId, environment.label]),
+  );
+  const shortcut = shortcutLabelForCommand(
+    useAtomValue(primaryServerKeybindingsAtom),
+    "thread.recentMain.next",
+  );
+  const mac = isMacPlatform(navigator.platform);
+
+  return (
+    <div
+      className="fixed inset-0 z-[130] bg-black/20 backdrop-blur-xs [-webkit-app-region:no-drag]"
+      onPointerDown={(event) => {
+        event.preventDefault();
+        props.dispatch({ type: "cancel" });
+      }}
+    >
+      {/* Pressing on the cards keeps focus where it was. */}
+      <CommandOverlayPopup
+        className="w-fit max-w-full"
+        onPointerDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
+        <div className="flex min-w-0 items-center gap-2 px-4 pt-3 pb-2 text-sm">
+          <span id={headingId} className="truncate font-medium">
+            <T>Recent main chats</T>
+          </span>
+          {shortcut ? <Kbd aria-hidden>{shortcut}</Kbd> : null}
+          <span className="ms-auto shrink-0 text-muted-foreground text-xs tabular-nums">
+            {gt`${{ position: open.highlight + 1 }} of ${{ count: open.order.length }}`}
+          </span>
+        </div>
+        <div
+          role="listbox"
+          aria-labelledby={headingId}
+          aria-orientation="horizontal"
+          className="grid min-h-0 auto-cols-[clamp(8.5rem,17vw,11.5rem)] grid-flow-col justify-center-safe gap-2 overflow-x-auto overscroll-contain px-3 pb-3"
+        >
+          {open.order.map((key, index) => (
+            <RecentMainChatCard
+              key={key}
+              threadKey={key}
+              index={index}
+              view={props.view}
+              projectLookups={projectLookups}
+              environmentLabelById={environmentLabelById}
+              liveRegion={props.liveRegion}
+              dispatch={props.dispatch}
+            />
+          ))}
+        </div>
+        <CommandFooter>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+            <KbdGroup>
+              <Kbd>←</Kbd>
+              <Kbd>→</Kbd>
+              <span>
+                <T>Move</T>
+              </span>
+            </KbdGroup>
+            <KbdGroup>
+              <Kbd>
+                {holdKey === null
+                  ? "↵"
+                  : holdKey === "Control" && !mac
+                    ? "Ctrl"
+                    : HOLD_KEY_LABELS[holdKey]}
+              </Kbd>
+              <span>{holdKey === null ? <T>Open</T> : <T>Release to open</T>}</span>
+            </KbdGroup>
+            <KbdGroup>
+              <Kbd>Esc</Kbd>
+              <span>
+                <T>Cancel</T>
+              </span>
+            </KbdGroup>
+          </div>
+        </CommandFooter>
+      </CommandOverlayPopup>
+    </div>
+  );
+}
+
+const CARD_COLORS = PROJECT_ICON_COLORS.flatMap(({ value }) => (value === "gray" ? [] : [value]));
+
+/** The project's own color, else one that stays with the thread. */
+function cardColor(project: EnvironmentProject | null, threadKey: string): ProjectIconColor {
+  const own = groupIconColor(project?.projectIcon ?? undefined);
+  if (own !== undefined) return own;
+  let hash = 0;
+  for (let index = 0; index < threadKey.length; index += 1) {
+    hash = (hash * 31 + threadKey.charCodeAt(index)) >>> 0;
+  }
+  return CARD_COLORS[hash % CARD_COLORS.length] ?? "blue";
+}
+
+function RecentMainChatCard(props: SwitcherEntryProps) {
+  const { index, dispatch } = props;
+  const entry = useSwitcherEntry(props);
+  if (entry === null) return null;
+  const { thread, project, environmentLabel, status, topStatus, selected, spoken } = entry;
+  const summary = thread.source.latestVisibleMessage?.text
+    .replace(/\s+/gu, " ")
+    .trim()
+    .slice(0, 280);
+  const place = [project?.title, environmentLabel].filter(Boolean).join(" · ");
+
+  return (
+    <div
+      ref={selected ? scrollIntoView : undefined}
+      role="option"
+      aria-selected={selected}
+      aria-label={spoken}
+      className={cn(
+        "flex min-w-0 cursor-default select-none flex-col gap-1.5 rounded-xl border-2 border-transparent p-1.5 hover:bg-current/5 aria-selected:border-current aria-selected:bg-current/10",
+        projectIconColorClassName(cardColor(project, props.threadKey)),
+      )}
+      onClick={() => dispatch({ type: "choose", index })}
+      // On macOS a primary click with Ctrl held is a context menu.
+      onContextMenu={(event) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        dispatch({ type: "choose", index });
+      }}
+    >
+      <span
+        aria-hidden="true"
+        className="flex aspect-[1.24] max-h-36 min-h-0 flex-col gap-1.5 overflow-hidden rounded-lg bg-linear-to-br from-current/25 to-current/5 p-2.5 ring-1 ring-current/20 ring-inset"
+      >
+        <span className="flex h-4 min-w-0 items-center gap-1.5 text-xs">
+          {project ? (
+            <ProjectFavicon
+              project={project}
+              fallbackProjects={entry.fallbackProjects}
+              className="size-4 shrink-0"
+            />
+          ) : null}
+          <span className="ms-auto flex min-w-0 items-center text-muted-foreground tabular-nums">
+            {topStatus ? (
+              <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
+            ) : (
+              <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+            )}
+          </span>
+        </span>
+        <span
+          dir="auto"
+          className="line-clamp-4 text-2xs leading-snug wrap-anywhere text-foreground"
+        >
+          {summary || thread.branch || thread.title}
+        </span>
+      </span>
+      <span aria-hidden="true" className="flex min-w-0 flex-col px-0.5">
+        <span dir="auto" className="truncate font-medium text-foreground text-xs">
+          {thread.title}
+        </span>
+        {place ? <span className="truncate text-2xs text-muted-foreground">{place}</span> : null}
       </span>
       {selected && props.liveRegion ? createPortal(spoken, props.liveRegion) : null}
     </div>

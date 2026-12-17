@@ -71,21 +71,34 @@ function choose(state: SwitcherOpen, index: number): SwitcherResult {
   return { state: null, switchTo: key };
 }
 
-/** A key-down while the list is open. The list lasts while Ctrl is held, as it was opened. */
+/**
+ * A key-down while the list is open. A list opened by a shortcut lasts while its modifier is held;
+ * `released` says that modifier is no longer down.
+ */
 export function switcherKeyEvent(
   press: {
     readonly key: string;
-    readonly ctrlKey: boolean;
     readonly shiftKey: boolean;
+    readonly released: boolean;
   },
   command: KeybindingCommand | null,
+  /** The command the press names without Shift, when it names none with it. */
+  unshiftedCommand: KeybindingCommand | null = null,
 ): SwitcherEvent | null {
   if (press.key === "Escape") return { type: "cancel" };
-  // Ctrl's key-up was missed, such as when it was released over another window.
-  if (!press.ctrlKey) return { type: "commit" };
-  if (command === "thread.recent.next") return { type: "tab", backwards: false };
+  // The modifier's key-up was missed, such as when it was released over another window.
+  if (press.released) return { type: "commit" };
+  if (command === "thread.recent.next" || command === "thread.recentMain.next") {
+    return { type: "tab", backwards: false };
+  }
   if (command === "thread.recent.previous") return { type: "tab", backwards: true };
+  // Main chats have no previous command; Shift steps back, as Shift+Tab does.
+  if (unshiftedCommand === "thread.recentMain.next") return { type: "tab", backwards: true };
   if (press.key === "Tab") return { type: "tab", backwards: press.shiftKey };
+  if (press.key === "ArrowRight" || press.key === "ArrowDown") {
+    return { type: "tab", backwards: false };
+  }
+  if (press.key === "ArrowLeft" || press.key === "ArrowUp") return { type: "tab", backwards: true };
   if (press.key === "Enter") return { type: "commit" };
   return null;
 }

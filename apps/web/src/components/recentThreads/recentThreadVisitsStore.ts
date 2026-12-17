@@ -26,3 +26,14 @@ export function subscribeToRecentThreadSwitcherOpen(listener: () => void): () =>
   switcherOpenListeners.add(listener);
   return () => switcherOpenListeners.delete(listener);
 }
+
+/** Set by the mounted switcher, so a button elsewhere can open its main chats. */
+let mainChatsOpener: (() => void) | null = null;
+
+export function setRecentMainChatsOpener(open: (() => void) | null): void {
+  mainChatsOpener = open;
+}
+
+export function openRecentMainChats(): void {
+  mainChatsOpener?.();
+}

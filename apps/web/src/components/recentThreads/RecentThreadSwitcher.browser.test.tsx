@@ -33,7 +33,7 @@ import { environmentThreadShells } from "~/state/threads";
 import { act, fakeTimers, render } from "../../../test/render";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { RecentThreadSwitcher } from "./RecentThreadSwitcher";
-import { readThreadVisits } from "./recentThreadVisitsStore";
+import { openRecentMainChats, readThreadVisits } from "./recentThreadVisitsStore";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-render");
 const PROJECT_ID = ProjectId.make("project-render");
@@ -48,6 +48,7 @@ const TEST_KEYBINDINGS = compileResolvedKeybindingsConfig([
   { key: "ctrl+shift+j", command: "thread.recent.previous" },
   { key: "ctrl+k", command: "thread.recent.previous" },
   { key: "ctrl+s", command: "composer.stash" },
+  { key: "ctrl+g", command: "thread.recentMain.next" },
 ]);
 
 const PROJECT = scopeProject(ENVIRONMENT_ID, {
@@ -62,8 +63,19 @@ const PROJECT = scopeProject(ENVIRONMENT_ID, {
   updatedAt: "2026-03-17T19:12:28.000Z",
 });
 
-function threadShell(name: string) {
+function threadShell(
+  name: string,
+  parent?: { readonly id: ThreadId; readonly relationship: "sideChat" | "subagent" },
+) {
   const id = ThreadId.make(name);
+  const lineage = parent
+    ? {
+        rootThreadId: parent.id,
+        parentThreadId: parent.id,
+        relationshipToParent: parent.relationship === "subagent" ? ("subagent" as const) : null,
+        ...(parent.relationship === "sideChat" ? { sideChat: true } : {}),
+      }
+    : { rootThreadId: id, parentThreadId: null, relationshipToParent: null };
   return scopeThreadShell(ENVIRONMENT_ID, {
     id,
     projectId: PROJECT_ID,
@@ -75,7 +87,7 @@ function threadShell(name: string) {
     branch: "main",
     worktreePath: null,
     activeProviderThreadId: null,
-    lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+    lineage,
     forkedFrom: null,
     createdBy: "user",
     creationSource: "web",
@@ -102,12 +114,13 @@ const threadA = threadShell("thread-a");
 const threadB = threadShell("thread-b");
 const threadC = threadShell("thread-c");
 const ALL_THREADS = [threadA, threadB, threadC] as const;
+type Shell = typeof threadA;
 
 const pathOf = (thread: { readonly id: string }) => `/${ENVIRONMENT_ID}/${thread.id}`;
 const threadKeyOf = (thread: { readonly id: ThreadId }) =>
   scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
 
-function createTestRouter(onStash: () => void) {
+function createTestRouter(onStash: () => void, initialPath: string) {
   const rootRoute = createRootRoute({
     component: function RootLayout() {
       return (
@@ -159,12 +172,12 @@ function createTestRouter(onStash: () => void) {
 
   return createRouter({
     routeTree: rootRoute.addChildren([threadRoute, settingsRoute, settingsGeneralRoute]),
-    history: createMemoryHistory({ initialEntries: [pathOf(threadA)] }),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
     disableGlobalCatchBoundary: true,
   });
 }
 
-function createTestRegistry() {
+function createTestRegistry(threads: readonly Shell[]) {
   const atoms: Array<Atom.Atom<unknown>> = [];
   const seed = <A,>(atom: Atom.Atom<A>, value: A) => {
     atoms.push(atom);
@@ -173,9 +186,9 @@ function createTestRegistry() {
   const registry = AtomRegistry.make({
     initialValues: [
       seed(primaryServerKeybindingsAtom, TEST_KEYBINDINGS),
-      seed(environmentThreadShells.visibleThreadShellsAtom, ALL_THREADS),
-      seed(environmentThreadShells.liveNavigationThreadShellsAtom, ALL_THREADS),
-      ...ALL_THREADS.map((thread) =>
+      seed(environmentThreadShells.visibleThreadShellsAtom, threads),
+      seed(environmentThreadShells.liveNavigationThreadShellsAtom, threads),
+      ...threads.map((thread) =>
         seed(
           environmentThreadShells.quietThreadShellAtom(
             scopeThreadRef(thread.environmentId, thread.id),
@@ -198,11 +211,14 @@ function createTestRegistry() {
   return registry;
 }
 
-/** Visits A, B and C in turn, then focuses C's composer. */
-async function renderAfterVisitingThreeThreads() {
+/** Visits the threads in turn, A, B and C by default, then focuses the last one's composer. */
+async function renderAfterVisitingThreeThreads(
+  threads: readonly Shell[] = ALL_THREADS,
+  visits: readonly Shell[] = ALL_THREADS,
+) {
   const onStash = vi.fn();
-  const registry = createTestRegistry();
-  const router = createTestRouter(onStash);
+  const registry = createTestRegistry(threads);
+  const router = createTestRouter(onStash, pathOf(visits[0] ?? threadA));
   await router.load();
   await using stack = new AsyncDisposableStack();
   stack.defer(() => registry.dispose());
@@ -217,8 +233,8 @@ async function renderAfterVisitingThreeThreads() {
       },
     ),
   );
-  for (const thread of [threadA, threadB, threadC]) {
-    if (thread !== threadA) {
+  for (const thread of visits) {
+    if (router.state.location.pathname !== pathOf(thread)) {
       await act(() =>
         router.navigate({
           to: "/$environmentId/$threadId",
@@ -350,4 +366,41 @@ it("returns to the starting thread on two taps before the first switch resolves"
 
   await vi.waitFor(() => expect(paths).toEqual([pathOf(threadB), pathOf(threadC)]));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(pathOf(threadC)));
+});
+
+it("lists only main chats, counting side chat and subagent visits as their parent", async () => {
+  const sideChat = threadShell("side-chat-a", { id: threadA.id, relationship: "sideChat" });
+  const subagent = threadShell("subagent-b", { id: threadB.id, relationship: "subagent" });
+  const { router, app } = await renderAfterVisitingThreeThreads(
+    [...ALL_THREADS, sideChat, subagent],
+    [threadA, threadB, subagent, threadC, sideChat],
+  );
+  await using _app = app;
+  const mainChats = () => page.getByRole("listbox", { name: "Recent main chats" });
+  const cards = mainChats().getByRole("option");
+  const selected = mainChats().getByRole("option", { selected: true });
+
+  await userEvent.keyboard("{Control>}g");
+  await expect.element(mainChats()).toBeVisible();
+  expect(cards.elements().map((card) => card.getAttribute("aria-label"))).toEqual([
+    expect.stringMatching(/^Thread thread-a, .*current/),
+    expect.stringMatching(/^Thread thread-c,/),
+    expect.stringMatching(/^Thread thread-b,/),
+  ]);
+  // On A's side chat, A is where the window is, so the cards start on the next main chat.
+  await expect.element(selected).toHaveAccessibleName(/Thread thread-c/);
+  await userEvent.keyboard("g");
+  await expect.element(selected).toHaveAccessibleName(/Thread thread-b/);
+  await userEvent.keyboard("{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadB)));
+  await expect.element(mainChats()).not.toBeInTheDocument();
+
+  // The Control Plane button opens the same cards without a held key.
+  await act(() => openRecentMainChats());
+  await expect.element(selected).toHaveAccessibleName(/Thread thread-a/);
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(selected).toHaveAccessibleName(/Thread thread-c/);
+  await userEvent.click(cards.nth(1));
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
+  await expect.element(mainChats()).not.toBeInTheDocument();
 });

@@ -220,6 +220,8 @@ import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
+import { Button } from "./ui/button";
+import { Kbd } from "./ui/kbd";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
   selectThreadPanelOpen,
@@ -3540,6 +3542,11 @@ export default function ChatView(props: ChatViewProps) {
   const openSideChatStable = useStableCallback(() => void sideChat.open());
   const canOpenPreviewSideChat =
     onPreviewSideChatOpened !== undefined && sideChat.available && sideChatDisabledReason === null;
+  const sideChatShortcut = canOpenPreviewSideChat
+    ? shortcutLabelForCommand(keybindings, "rightPanel.new", {
+        context: { rightPanelOpen: true, missionControlPreview: true },
+      })
+    : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only the preview parent owns the new-tab shortcut, even when focus is in a child.
   useEffect(() => {
     if (!canOpenPreviewSideChat) return;
@@ -3555,9 +3562,9 @@ export default function ChatView(props: ChatViewProps) {
         capture: true,
         context: () => ({ rightPanelOpen: true, missionControlPreview: true }),
         when: (event) =>
+          !isCommandPaletteOpen() &&
           event.target instanceof Element &&
-          event.target.closest('[role="dialog"]')?.hasAttribute("data-control-plane-preview") ===
-            true,
+          !event.target.closest('[role="dialog"], [role="alertdialog"], [data-vimium-prompt]'),
       },
     );
   }, [canOpenPreviewSideChat, openSideChatStable]);
@@ -4206,6 +4213,19 @@ export default function ChatView(props: ChatViewProps) {
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
+        {canOpenPreviewSideChat && (
+          <div className="flex shrink-0 justify-end px-2 py-1">
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={openSideChatStable}
+              data-link-hint-target
+            >
+              {gt`New side chat`}
+              {sideChatShortcut && <Kbd aria-hidden>{sideChatShortcut}</Kbd>}
+            </Button>
+          </div>
+        )}
         {embedded ? null : (
           <header
             ref={threadPanelPopoverAnchorRef}

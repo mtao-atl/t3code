@@ -11,26 +11,32 @@ test(
     const project = await t3.project("dashboard");
     const tabs = await t3.thread({ project, title: "Restore tabs", messages: ["first"] });
     await t3.open("/mission-control");
-    await screen.getByText("first fixture turn complete", { exact: false }).waitFor();
-    const unread = browser.locator("main article").getByRole("img", "Unread result");
+    const inbox = browser.locator("[data-control-plane-inbox]");
+    const preview = browser.locator("[data-control-plane-preview]");
+    const columns = browser.locator("[data-control-plane-preview] [data-chat-column]");
+    await inbox.getByText("first fixture turn complete", { exact: false }).waitFor();
+    const unread = inbox
+      .getByRole("link", "Restore tabs", { exact: false })
+      .getByRole("img", "Unread result");
     await expect(unread).toBeVisible();
     await screen.getByRole("button", "Reply").tap();
     await screen.getByRole("textbox", "Restore tabs").fill("Keep pinned tabs");
     await app.screenshot("quick-reply");
     await browser.locator("main article a").tap();
-    await browser.locator('[role="dialog"] [data-chat-column]').waitFor();
-    await app.screenshot("thread-island");
+    await columns.waitFor();
+    await expect(preview.getByRole("button", /^Team/)).toHaveCount(0);
+    await app.screenshot("solo-inbox");
     await browser.keyboard.press("Escape");
     await screen.getByRole("textbox", "Restore tabs").waitFor();
     await expect(unread).toHaveCount(0);
     await screen.getByRole("button", "Send").tap();
-    await screen.getByText("second fixture turn complete", { exact: false }).waitFor();
+    await inbox.getByText("second fixture turn complete", { exact: false }).waitFor();
     await expect(unread).toBeVisible();
     await browser.locator("main article a").tap();
     await expect(screen.getByText("Keep pinned tabs")).toBeVisible();
-    await expect(screen.getByRole("button", "Open side chat")).toHaveCount(0);
+    await preview.getByRole("button", "New side chat", { exact: false }).waitFor();
     await browser.keyboard.press("ControlOrMeta+t");
-    const sidePane = browser.locator('[role="dialog"] [data-chat-column]').nth(1);
+    const sidePane = columns.nth(1);
     const composer = sidePane.getByRole("textbox", "Message Side chat");
     await expect(sidePane).toBeFocused();
     await browser.keyboard.press("i");
@@ -39,7 +45,7 @@ test(
     await composer.fill("Check the tab order");
     await composer.press("Enter");
     await expect(sidePane.getByText("Check the tab order", { exact: true })).toBeVisible();
-    await screen.getByRole("button", "Back to the list").tap();
+    await preview.getByRole("button", "Close side chat").tap();
     await screen.getByRole("link", "Open in main view").tap();
     await expect(screen.getByText("Keep pinned tabs")).toBeVisible();
     await browser
@@ -48,10 +54,11 @@ test(
       .waitFor();
     await screen.getByRole("button", "Control Plane").tap();
     await browser.locator("main article a").tap();
-    await browser.locator('[role="dialog"] [data-chat-column]').waitFor();
-    const sideChat = browser.locator('[role="dialog"] section article a');
+    await columns.waitFor();
+    const sideChat = preview.getByRole("group", "Side chats").getByRole("button");
     await app.screenshot("side-chat-list");
     await expect(sideChat).toHaveCount(1);
+    await expect(preview.getByRole("button", /^Team/)).toHaveCount(0);
     await sideChat.tap();
     await expect(sidePane.getByText("Check the tab order", { exact: true })).toBeVisible();
     await app.screenshot("selected-side-chat");
@@ -68,7 +75,7 @@ test(
     await expect(sideChat).toHaveCount(1);
     await app.screenshot("back-to-side-chats");
     await browser.keyboard.press("Escape");
-    await expect(screen.getByRole("dialog")).toBeHidden();
+    await expect(preview).toBeHidden();
     await browser.locator("main article a").tap();
     await sideChat.tap();
     await expect(sideComposer).toHaveText("Keep this draft");
@@ -76,10 +83,9 @@ test(
     await composer.fill("Check keyboard navigation");
     await composer.press("Enter");
     await expect(sidePane.getByText("Check keyboard navigation", { exact: true })).toBeVisible();
-    await screen.getByRole("button", "Back to the list").tap();
+    await preview.getByRole("button", "Close side chat").tap();
     await expect(sideChat).toHaveCount(2);
-    await browser.locator('[role="dialog"] section:nth-of-type(2) article a').nth(1).waitFor();
-    await screen.getByRole("link", "Check the tab order", { exact: false }).tap();
+    await inbox.getByRole("button", "Check the tab order", { exact: false }).tap();
     await expect(sideComposer).toHaveText("Keep this draft");
     await sideComposer.press("ControlOrMeta+o");
     await expect(screen.getByRole("button", "Thread actions for Restore tabs")).toBeVisible();
@@ -110,19 +116,53 @@ test(
     await expect(sideBadge).toHaveAttribute("aria-label", "Unread side chats (2)");
     for (const title of ["Check the tab order", "Check keyboard navigation"]) {
       await sideBadge.tap();
-      await screen.getByRole("link", title, { exact: false }).tap();
+      await preview.getByRole("button", title, { exact: false }).tap();
       await expect(sidePane.getByText(title, { exact: true })).toBeVisible();
-      await screen.getByRole("button", "Back to the list").tap();
+      await preview.getByRole("button", "Close side chat").tap();
       await browser.keyboard.press("Escape");
       if (title === "Check the tab order") {
         await expect(sideBadge).toHaveAttribute("aria-label", "Unread side chats (1)");
       }
     }
     await expect(sideBadge).toHaveCount(0);
-    await browser.locator("main header").getByRole("button", "New thread").tap();
+    await screen.getByRole("button", "New chat").tap();
     await browser.locator("main textarea").fill("Investigate startup delays");
     await screen.getByRole("button", "Send").tap();
     await browser.locator("main article").nth(1).waitFor();
+    await preview.getByText("Investigate startup delays", { exact: true }).first().waitFor();
+    await expect(preview.getByRole("button", /^Team/)).toHaveCount(0);
+    await browser.keyboard.down("ControlOrMeta");
+    await browser.keyboard.press("g");
+    const cards = browser.locator('[role="listbox"] [role="option"]');
+    await expect(cards).toHaveCount(2);
+    await expect(cards.nth(1)).toHaveAttribute("aria-selected", "true");
+    await expect(cards.nth(1).getByText("Restore tabs", { exact: true }).first()).toBeVisible();
+    await expect(screen.getByText("Recent main chats")).toBeVisible();
+    await app.screenshot("main-chats-only");
+    await browser.keyboard.press("Escape");
+    await browser.keyboard.up("ControlOrMeta");
+    await expect(preview).toBeVisible();
+    await browser.keyboard.press("ControlOrMeta+g");
+    await screen.getByRole("button", "Thread actions for Restore tabs").waitFor();
+    await screen.getByRole("textbox", "Message Restore tabs").tap();
+    await browser.keyboard.press("ControlOrMeta+f");
+    const find = screen.getByRole("searchbox", "Find in thread");
+    await find.fill("fixture turn complete");
+    const match = browser.locator("[data-thread-find-bar] span[aria-hidden]");
+    await expect(match).toHaveText(/^[12]\/2$/);
+    const firstMatch = await match.textContent();
+    await browser.keyboard.press("ControlOrMeta+g");
+    await expect(match).toHaveText(firstMatch === "1/2" ? "2/2" : "1/2");
+    await browser.keyboard.press("Escape");
+    await screen.getByRole("button", "Control Plane").tap();
+    await screen.getByRole("button", "Timeline").tap();
+    const lanes = screen.getByRole("region", "Runs by time");
+    await lanes.getByRole("button", /Restore tabs/).waitFor();
+    await lanes.getByRole("button", /Check the tab order/).tap();
+    await app.screenshot("timeline");
+    await screen.getByRole("button", "Open thread").tap();
+    await expect(sideComposer).toHaveText("Keep this draft");
+    await preview.getByRole("button", "Back to the list").tap();
     await app.screenshot("new-thread");
 
     const parent = await t3.thread({
@@ -180,15 +220,16 @@ test(
       }).pipe(Effect.scoped),
     );
     await screen.getByRole("link", "Review sidebar", { exact: false }).tap();
-    await browser.locator('[role="dialog"] section:nth-of-type(2) article a').waitFor();
-    await expect(screen.getByRole("link", "Render audit", { exact: false })).toBeVisible();
-    const baseline = screen.getByRole("link", "Baseline", { exact: false });
+    await preview.getByRole("button", /^Team/).tap();
+    const team = preview.getByRole("region", "Delegated tasks");
+    await expect(team.getByRole("button", /Render audit/)).toBeVisible();
+    const baseline = team.getByRole("button", /Baseline/);
     const childUnread = baseline.getByRole("img", "Unread result");
     await expect(childUnread).toBeVisible();
     await app.screenshot("subagents");
     await baseline.tap();
     await screen.getByRole("button", "Back to subagents").waitFor();
-    await browser.locator('[role="dialog"] [data-chat-column]').nth(1).waitFor();
+    await sidePane.waitFor();
     await app.screenshot("selected-child");
     await screen.getByRole("button", "Back to subagents").tap();
     await baseline.waitFor();
@@ -196,21 +237,23 @@ test(
     await browser.keyboard.press("Escape");
     await app.screenshot("parent-activity");
     await expect(sideBadge).toHaveCount(0);
-    await screen.getByRole("button", "Render audit", { exact: false }).tap();
+    await screen.getByRole("link", "Review sidebar", { exact: false }).tap();
+    await preview.getByRole("button", /^Team/).tap();
+    await team.getByRole("button", /Render audit/).tap();
     await screen.getByRole("button", "Back to subagents").waitFor();
     const titles = browser.locator("main article h3");
     const second = (await titles.nth(1).textContent())!.trim();
     await browser
-      .locator('[role="dialog"] [data-testid="composer-editor"]')
+      .locator('[data-control-plane-preview] [data-testid="composer-editor"]')
       .nth(1)
       .press("ControlOrMeta+Shift+]");
-    await expect(screen.getByRole("dialog", second)).toBeVisible();
+    await expect(preview).toHaveAttribute("aria-label", second);
     await browser.keyboard.press("ControlOrMeta+Shift+[");
-    await expect(screen.getByRole("dialog", "Review sidebar")).toBeVisible();
+    await expect(preview).toHaveAttribute("aria-label", "Review sidebar");
     await browser.keyboard.press("Escape");
-    await screen.getByRole("button", /^Working/).tap();
+    await screen.getByRole("button", /^Needs you/).tap();
     await browser.keyboard.press("F7");
-    await expect(screen.getByRole("dialog", second)).toBeVisible();
+    await expect(preview).toHaveAttribute("aria-label", second);
     await browser.keyboard.press("Escape");
 
     await t3.open("/settings/keybindings");
@@ -225,7 +268,7 @@ test(
     await t3.open("/mission-control");
     await browser.locator("main article h3").first().waitFor();
     await browser.keyboard.press("F7");
-    await browser.locator('[role="dialog"]').getByText("F8", { exact: true }).waitFor();
+    await preview.getByText("F8", { exact: true }).waitFor();
     await browser.keyboard.press("F8");
     await expect(screen.getByRole("button", "Thread actions for Review sidebar")).toBeVisible();
 
@@ -245,7 +288,7 @@ test(
     await expect(main.getByRole("button", /^Older threads\s*0/)).toBeVisible();
     await expect(browser.locator("main article")).toHaveCount(1);
     await browser.keyboard.press("F7");
-    await expect(screen.getByRole("dialog", "Check refunds")).toBeVisible();
+    await expect(preview).toHaveAttribute("aria-label", "Check refunds");
     await browser.keyboard.press("Escape");
     await badge.tap();
     await main.getByRole("link", "Review sidebar", { exact: false }).waitFor();

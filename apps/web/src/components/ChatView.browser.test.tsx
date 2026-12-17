@@ -552,7 +552,7 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
-it("Escape in the empty composer shows Stop as Stopping, like a click", async () => {
+it("Escape leaves Insert mode before a second Escape shows Stop as Stopping", async () => {
   const history = threadWithHistory("stopping", 1);
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };
@@ -572,6 +572,11 @@ it("Escape in the empty composer shows Stop as Stopping, like a click", async ()
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
 
   await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("button", { name: /Normal · i/i })).toBeVisible();
+  expect(dispatchedCommands()).not.toContainEqual(
+    expect.objectContaining({ type: expect.stringMatching(/^(thread\.stop|run\.interrupt)$/) }),
+  );
   await userEvent.keyboard("{Escape}");
 
   await vi.waitFor(() =>
@@ -1217,6 +1222,7 @@ it("clicking the open thread's sidebar row again keeps the composer ready to typ
   await userEvent.click(betaRow);
   await vi.waitFor(() => expect(router.state.location.pathname).toContain(beta.id));
   const editor = page.getByTestId("composer-editor");
+  await page.getByRole("button", { name: /Normal · i/i }).click();
   await expect.element(editor).toHaveFocus();
 
   await userEvent.click(betaRow);
@@ -1251,6 +1257,7 @@ it("F2 right after clicking the open thread's sidebar row still starts its renam
     }),
   );
   const editor = page.getByTestId("composer-editor");
+  await page.getByRole("button", { name: /Normal · i/i }).click();
   await expect.element(editor).toHaveFocus();
 
   await userEvent.click(betaRow);
