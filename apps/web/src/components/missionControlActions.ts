@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
@@ -224,10 +225,11 @@ export function useMissionControlActions() {
     const title = deriveThreadTitleSeed(message, m);
     const plainProjectBaseBranch = readWorktreeBaseBranch(project);
     const createdAt = new Date().toISOString();
+    const threadId = newThreadId();
     const result = await startTurn({
       environmentId,
       input: {
-        threadId: newThreadId(),
+        threadId,
         message,
         titleSeed: title,
         createdAt,
@@ -259,6 +261,7 @@ export function useMissionControlActions() {
       },
     });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+    return threadKey({ environmentId, threadId });
   }
 
   return { sendPrompt, startThread };
