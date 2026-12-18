@@ -392,7 +392,7 @@ function ThreadRow({
       )}
     >
       <div className="relative flex items-center gap-2.5">
-        <MissionAvatar thread={thread} size={working ? 36 : 30} />
+        <MissionAvatar thread={thread} activity={statusItem} />
         <div className="min-w-0 flex-1">
           <Link
             to="/$environmentId/$threadId"
@@ -431,7 +431,6 @@ function ThreadRow({
           </Link>
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             <span className={cn("flex min-w-0 items-center gap-1", tone)}>
-              <span className="size-1.5 shrink-0 rounded-full bg-current" />
               <span className="truncate">{stateLabel}</span>
             </span>
             <span aria-hidden>·</span>
@@ -701,10 +700,7 @@ export function MissionControlView() {
       ref={page}
       className="@container/control h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <WorkspacePageHeader
-        electron={isElectron}
-        className="border-b pl-(--workspace-controls-left)!"
-      >
+      <WorkspacePageHeader electron={isElectron} className="border-b">
         <div className="[-webkit-app-region:no-drag]">
           <Button
             size="icon-sm"

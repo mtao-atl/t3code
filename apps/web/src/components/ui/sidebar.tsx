@@ -185,6 +185,7 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
     if (openMobile !== state.openMobile) publish({ ...state, openMobile });
   };
   return {
+    storageKey,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
@@ -217,7 +218,11 @@ function SidebarProvider({
 }) {
   const isMobile = useMediaQuery(SIDEBAR_MOBILE_QUERY);
   const m = useStableCallback(useMessages());
-  const [store] = React.useState(() => createSidebarOpenStore(defaultOpen, storageKey, m));
+  const [store, setStore] = React.useState(() =>
+    createSidebarOpenStore(defaultOpen, storageKey, m),
+  );
+  // Change sidebar preferences without remounting the workspace and its active threads.
+  if (store.storageKey !== storageKey) setStore(createSidebarOpenStore(defaultOpen, storageKey, m));
   const { open, openMobile } = React.useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,

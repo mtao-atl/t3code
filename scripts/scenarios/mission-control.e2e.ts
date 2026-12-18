@@ -13,6 +13,11 @@ test(
     await t3.open("/mission-control");
     const inbox = browser.locator("[data-control-plane-inbox]");
     const workspace = browser.locator("[data-control-plane-thread]");
+    const threadControls = browser.locator(
+      "[data-control-plane-thread] [data-workspace-titlebar-controls]",
+    );
+    const sideChatsToggle = threadControls.getByRole("button", "Side chats");
+    const agentsToggle = threadControls.getByRole("button", "Agents");
     const columns = browser.locator("[data-control-plane-thread] [data-chat-column]");
     const related = browser.locator("[data-mission-related]");
     const sidePane = browser.locator("[data-mission-related] [data-chat-column]");
@@ -21,7 +26,14 @@ test(
     );
     const panelWidth = async () => (await related.boundingBox())!.width;
     await inbox.getByText("first fixture turn complete", { exact: false }).waitFor();
-    await expect(browser.locator("[data-app-sidebar]")).toHaveCount(0);
+    const shell = browser.locator('[data-slot="sidebar-wrapper"]');
+    await expect(shell).toHaveAttribute("data-sidebar-state", "collapsed");
+    await browser.keyboard.press("ControlOrMeta+b");
+    await expect(shell).toHaveAttribute("data-sidebar-state", "expanded");
+    await expect(screen.getByRole("navigation", "Threads")).toBeVisible();
+    await app.screenshot("inbox-sidebar");
+    await browser.keyboard.press("ControlOrMeta+b");
+    await expect(shell).toHaveAttribute("data-sidebar-state", "collapsed");
     await expect(columns).toHaveCount(0);
     const results = inbox.getByRole("region", "Unread results");
     const completed = inbox.getByRole("region", "Recently completed");
@@ -39,6 +51,7 @@ test(
     await app.screenshot("quick-reply");
     await browser.locator("main article a").tap();
     await columns.waitFor();
+    await expect(shell).toHaveAttribute("data-sidebar-state", "expanded");
     const threadUrl = new URL(await browser.url());
     expect(decodeURIComponent(threadUrl.pathname.split("/").at(-1)!)).toBe(tabs.threadId);
     await expect(workspace.getByRole("link", "Open in main view")).toHaveCount(0);
@@ -48,6 +61,7 @@ test(
     await app.screenshot("solo-inbox");
     await browser.keyboard.press("Escape");
     await expect(workspace).toBeHidden();
+    await expect(shell).toHaveAttribute("data-sidebar-state", "collapsed");
     await screen.getByRole("textbox", "Restore tabs").waitFor();
     await expect(results).toHaveCount(0);
     await expect(completed.getByRole("link", /Restore tabs/)).toBeVisible();
@@ -99,10 +113,11 @@ test(
     await expect.poll(panelWidth).toBeLessThan(draggedWidth);
     await resize.press("ArrowLeft");
     await expect.poll(panelWidth).toBe(draggedWidth);
-    const toggleThreads = workspace.getByRole("button", "Threads", { exact: true });
-    await toggleThreads.tap();
+    await expect(related.getByRole("group", "Threads")).toHaveCount(0);
+    await sideChatsToggle.tap();
     await expect(related).toBeHidden();
-    await toggleThreads.tap();
+    await expect(sideChatsToggle).toHaveAttribute("aria-pressed", "false");
+    await sideChatsToggle.tap();
     await expect(sideChat).toBeVisible();
     expect(await panelWidth()).toBe(draggedWidth);
     await app.screenshot("side-chat-list");
@@ -370,15 +385,13 @@ test(
     const second = (await titles.nth(1).textContent())!.trim();
     await screen.getByRole("link", "Review sidebar", { exact: false }).tap();
     await expect(sideList).toBeVisible();
-    await expect(workspace.getByRole("button", "Side chats")).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await expect(sideChatsToggle).toHaveAttribute("aria-pressed", "true");
     await expect(columns).toHaveCount(1);
     await app.screenshot("parent-with-side-chats");
     await sideList.getByRole("listitem").first().getByRole("button").tap();
     await expect(sideComposer).toHaveText("Independent side draft");
-    await workspace.getByRole("button", "Agents").tap();
+    await agentsToggle.tap();
+    await expect(agentsToggle).toHaveAttribute("aria-pressed", "true");
     await expect(team.getByRole("listitem")).toHaveCount(12);
     await app.screenshot("parent-with-agents");
     await team
@@ -398,16 +411,24 @@ test(
     await browser.keyboard.press("Escape");
 
     await t3.open("/settings/keybindings");
-    const label = "Open main thread from Control Plane";
+    const rebind = async (label: string, key: string) => {
+      await screen.getByRole("button", "Edit shortcut for " + label, { exact: false }).tap();
+      await screen.getByRole("textbox", "Keybinding for " + label, { exact: true }).press(key);
+      await screen.getByRole("button", "Save", { exact: true }).tap();
+      await screen.getByRole("button", "Edit shortcut for " + label + ": " + key).waitFor();
+    };
     await screen.getByLabel("Search keybindings").fill("Control Plane");
     await screen.getByRole("button", "Edit shortcut for Thread: Jump: 1: F7").waitFor();
-    await screen.getByRole("button", "Edit shortcut for " + label, { exact: false }).tap();
-    await screen.getByRole("textbox", "Keybinding for " + label, { exact: true }).press("F8");
-    await screen.getByRole("button", "Save", { exact: true }).tap();
-    await screen.getByRole("button", "Edit shortcut for " + label + ": F8").waitFor();
+    await rebind("Open main thread from Control Plane", "F8");
     await app.screenshot("rebound-shortcut");
+    await screen.getByLabel("Search keybindings").fill("Sidebar");
+    await rebind("Sidebar: Toggle", "F9");
     await t3.open("/mission-control");
     await browser.locator("main article h3").first().waitFor();
+    await browser.keyboard.press("F9");
+    await expect(shell).toHaveAttribute("data-sidebar-state", "expanded");
+    await browser.keyboard.press("F9");
+    await expect(shell).toHaveAttribute("data-sidebar-state", "collapsed");
     await browser.keyboard.press("F7");
     await expect(workspace).toHaveAttribute("aria-label", "Review sidebar");
     await expect(
@@ -452,17 +473,17 @@ test(
     await app.screenshot("narrow-project-labels");
     await screen.getByRole("link", "Review sidebar", { exact: false }).tap();
     await expect(columns).toBeVisible();
-    await workspace.getByRole("button", "Agents").tap();
+    await agentsToggle.tap();
     await expect(team).toBeVisible();
     await expect(columns).toBeHidden();
     await expect(resize).toHaveCount(0);
     await app.screenshot("narrow-agents");
-    await workspace.getByRole("button", "Side chats").tap();
+    await sideChatsToggle.tap();
     await expect(sideList).toBeVisible();
-    await workspace.getByRole("button", "Thread", { exact: true }).tap();
+    await sideChatsToggle.tap();
     await expect(columns).toBeVisible();
     await expect(columns).toBeFocused();
-    await workspace.getByRole("button", "Agents").tap();
+    await agentsToggle.tap();
     await baseline.tap();
     await sidePane.waitFor();
     await browser.keyboard.press("Escape");

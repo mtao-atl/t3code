@@ -290,6 +290,7 @@ export const ChatHeader = memo(function ChatHeader({
       />
       <MiddleTruncate
         data-slot="workspace-breadcrumb-text"
+        className={inlineControls ? "@max-xl/control:hidden" : undefined}
         value={activeProjectName ?? ""}
         showTitle={false}
         variant="cap-aligned"
@@ -344,7 +345,9 @@ export const ChatHeader = memo(function ChatHeader({
                 </SharedTooltipTrigger>
               )}
             </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbSeparator
+              className={cn(inlineControls && "@max-xl/control:hidden")}
+            >
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
           </>
