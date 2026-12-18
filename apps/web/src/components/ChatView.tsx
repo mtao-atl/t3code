@@ -233,8 +233,6 @@ import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
-import { Button } from "./ui/button";
-import { Kbd } from "./ui/kbd";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
   selectThreadPanelOpen,
@@ -272,7 +270,6 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
-import { registerCommands } from "../shortcuts/dispatcher";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
@@ -3562,34 +3559,6 @@ export default function ChatView(props: ChatViewProps) {
                   ? gt`Available once the thread's worktree is set up.`
                   : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
-  const canOpenPreviewSideChat =
-    onPreviewSideChatOpened !== undefined && sideChat.available && sideChatDisabledReason === null;
-  const sideChatShortcut = canOpenPreviewSideChat
-    ? shortcutLabelForCommand(keybindings, "rightPanel.new", {
-        context: { rightPanelOpen: true, missionControlPreview: true },
-      })
-    : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only the preview parent owns the new-tab shortcut, even when focus is in a child.
-  useEffect(() => {
-    if (!canOpenPreviewSideChat) return;
-    return registerCommands(
-      {
-        "rightPanel.new": (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          if (!event.repeat) openSideChatStable();
-        },
-      },
-      {
-        capture: true,
-        context: () => ({ rightPanelOpen: true, missionControlPreview: true }),
-        when: (event) =>
-          !isCommandPaletteOpen() &&
-          event.target instanceof Element &&
-          !event.target.closest('[role="dialog"], [role="alertdialog"], [data-vimium-prompt]'),
-      },
-    );
-  }, [canOpenPreviewSideChat, openSideChatStable]);
   // The citation goes to the side chat's own draft, unsent; this thread's draft stays as it is.
   const askInSideChatStable = useStableCallback((citation: AssistantCitation) =>
     sideChat.openDraft(formatAssistantCitationForComposer(citation)),
@@ -4247,19 +4216,6 @@ export default function ChatView(props: ChatViewProps) {
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
-        {canOpenPreviewSideChat && (
-          <div className="flex shrink-0 justify-end px-2 py-1">
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              onClick={openSideChatStable}
-              data-link-hint-target
-            >
-              {gt`New side chat`}
-              {sideChatShortcut && <Kbd aria-hidden>{sideChatShortcut}</Kbd>}
-            </Button>
-          </div>
-        )}
         {embedded ? null : (
           <header
             ref={threadPanelPopoverAnchorRef}

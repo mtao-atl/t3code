@@ -149,6 +149,9 @@ test(
     await browser.locator(card).waitFor();
     await browser.keyboard.press("f");
     await expect(browser.locator("main textarea")).toHaveValue("focus");
+    await pressHint('main button[aria-label="Back"]');
+    await screen.getByRole("button", "Control Plane").waitFor();
+    await browser.keyboard.press("f");
     await pressHint('[data-sidebar-row^="draft:"]');
     await browser.waitForURL(/\/draft\//);
     await expect(editor).toContainText("f");
