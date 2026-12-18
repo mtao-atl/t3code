@@ -5043,7 +5043,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const stopShortcutLabel = backgroundThread
     ? null
     : shortcutLabelForCommand(keybindings, "thread.stop", {
-        context: { composerEmpty: true, turnRunning: true },
+        context: {
+          composerEmpty: true,
+          turnRunning: true,
+          missionControlPreview: routeKind === "server" && view === window,
+        },
       });
   const composerForm = (
     <form

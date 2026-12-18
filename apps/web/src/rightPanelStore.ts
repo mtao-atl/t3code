@@ -1753,6 +1753,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       toggleVisibility: (ref, inPopout) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
+            // The main window shows conversations beside the chat. The tools toggle
+            // should reopen a tool or its launcher, even after visiting a side chat.
+            if (
+              !inPopout &&
+              current.surfaces.some(
+                (s) => s.id === current.activeSurfaceId && isThreadPaneSurface(s),
+              )
+            ) {
+              const tool = current.surfaces.findLast((s) => !isThreadPaneSurface(s));
+              return { ...current, isOpen: true, activeSurfaceId: tool?.id ?? null };
+            }
             // With only hidden tabs, explicitly opening the panel shows the launcher.
             if (
               inPopout &&
@@ -1897,6 +1908,10 @@ useRightPanelStore.subscribe(() => {
 
 function isConversationSurface(surface: RightPanelSurface) {
   return surface.kind === "thread" || surface.kind === "linked-thread";
+}
+
+export function isThreadPaneSurface(surface: RightPanelSurface) {
+  return surface.kind === "subagents" || isConversationSurface(surface);
 }
 
 /**

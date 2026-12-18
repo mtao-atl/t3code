@@ -1,5 +1,6 @@
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { parseThreadKey } from "@t3tools/client-runtime/state/entities";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
@@ -20,10 +21,8 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { composerSubmissionIntentForKey } from "../composer-logic";
 import { isElectron } from "../env";
-import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useClientSettings } from "../hooks/useSettings";
 import { useHasSoftwareKeyboard, useSoftwareKeyboardOpen } from "../hooks/useSoftwareKeyboardOpen";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -31,19 +30,15 @@ import { shortcutLabelForCommand } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
 import { cn } from "../lib/utils";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { isModelPickerOpen } from "../modelPickerVisibility";
-import { registerCommands, type CommandHandlers } from "../shortcuts/dispatcher";
+import { registerCommands } from "../shortcuts/dispatcher";
 import { useEnvironments } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatElapsedDurationLabel, formatRelativeTimeLabel } from "../timestampFormat";
 import type { Project, Thread } from "../types";
 import { MissionAgentCard, MissionAvatar, missionTeamAgents } from "./MissionControlTeam";
-import {
-  MissionControlThreadPane,
-  MissionSideChats,
-  type MissionPanel,
-} from "./MissionControlThreadPane";
+import { MissionSideChats, type MissionPanel } from "./MissionControlThreadPane";
+import { missionShortcutAllowed, useMissionNavigation } from "./missionControlNavigation";
 import { MissionControlTimeline } from "./MissionControlTimeline";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { resolveThreadStatusPill, useThreadJumpHintsVisible } from "./Sidebar.logic";
@@ -62,7 +57,6 @@ import {
   type MissionGroups,
 } from "./missionControlData";
 import { RecentMainChatsButton } from "./recentThreads/RecentMainChatsButton";
-import { isRecentThreadSwitcherOpen } from "./recentThreads/recentThreadVisitsStore";
 import { useNavigateToMainApp } from "./sidebar/mainAppLocation";
 import { Button } from "./ui/button";
 import { InputGroup, InputGroupAddon } from "./ui/input-group";
@@ -322,7 +316,6 @@ function NewThread({
   );
 }
 
-type Selection = { parent: string; child?: string | undefined; panel?: MissionPanel | undefined };
 type OpenThread = (thread: Thread, child?: Thread, panel?: MissionPanel) => void;
 
 function needsInput(item: MissionControlItem) {
@@ -570,60 +563,42 @@ function Section({
   );
 }
 
+// The inbox unmounts while a thread is open. Remember the view to return to in this window.
+const timelineAtom = Atom.make(false).pipe(Atom.keepAlive);
+const filterKeyAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
+const workingOpenAtom = Atom.make(true).pipe(Atom.keepAlive);
+const unreadOpenAtom = Atom.make(true).pipe(Atom.keepAlive);
+const recentOpenAtom = Atom.make(true).pipe(Atom.keepAlive);
+const olderExpandedAtom = Atom.make(false).pipe(Atom.keepAlive);
+const olderLimitAtom = Atom.make(PAGE_SIZE).pipe(Atom.keepAlive);
+let inboxScrollTop = 0;
+
 export function MissionControlView() {
   const gt = useGT();
   const navigateToMainApp = useNavigateToMainApp();
-  const wide = useMediaQuery("md");
   const page = useRef<HTMLElement>(null);
-  const scrollTop = useRef(0);
   const restoreScroll = useStableCallback((node: HTMLDivElement | null) => {
-    if (node) node.scrollTop = scrollTop.current;
+    if (node) node.scrollTop = inboxScrollTop;
   });
-  const [selection, setSelection] = useState<Selection | null>(null);
   const [creating, setCreating] = useState(false);
-  const [timeline, setTimeline] = useState(false);
-  const [filterKey, setFilterKey] = useState<string | null>(null);
-  const [workingOpen, setWorkingOpen] = useState(true);
-  const [unreadOpen, setUnreadOpen] = useState(true);
-  const [recentOpen, setRecentOpen] = useState(true);
-  const [olderExpanded, setOlderExpanded] = useState(false);
-  const [olderLimit, setOlderLimit] = useState(PAGE_SIZE);
-  function openThread(parent: Thread, child?: Thread, panel?: MissionPanel) {
-    // Keep focus on the page while the outgoing conversation unmounts.
-    page.current?.focus({ preventScroll: true });
-    setCreating(false);
-    setSelection({
-      parent: missionThreadKey(parent),
-      child: child && missionThreadKey(child),
-      panel,
-    });
-  }
-  function closeThread() {
-    page.current?.focus({ preventScroll: true });
-    setSelection(null);
-  }
+  const [timeline, setTimeline] = useAtom(timelineAtom);
+  const [filterKey, setFilterKey] = useAtom(filterKeyAtom);
+  const [workingOpen, setWorkingOpen] = useAtom(workingOpenAtom);
+  const [unreadOpen, setUnreadOpen] = useAtom(unreadOpenAtom);
+  const [recentOpen, setRecentOpen] = useAtom(recentOpenAtom);
+  const [olderExpanded, setOlderExpanded] = useAtom(olderExpandedAtom);
+  const [olderLimit, setOlderLimit] = useAtom(olderLimitAtom);
   function onFilter(key: string | null) {
     setFilterKey(key);
     setOlderLimit(PAGE_SIZE);
-    setSelection(null);
+    inboxScrollTop = 0;
   }
   const data = useMissionControlData({
     filterKey,
-    parentKey: selection?.parent,
     olderExpanded,
     olderLimit,
   });
-  const {
-    selectedParent,
-    selectedProject,
-    childrenByParent,
-    projects,
-    filteredProject,
-    now,
-    groups,
-    unread,
-    recentlyRead,
-  } = data;
+  const { childrenByParent, projects, filteredProject, now, groups, unread, recentlyRead } = data;
   const activeFilter = filteredProject ? projectKey(filteredProject) : null;
   const attention: MissionControlItem[] = [];
   const running: MissionControlItem[] = [];
@@ -658,82 +633,33 @@ export function MissionControlView() {
       if (label) jumpLabels.set(item.thread, label);
     }
   }
-  const navigate = useStableCallback(
-    (event: KeyboardEvent, target: number | "previous" | "next") => {
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.repeat || !visible.length) return;
-      const current = visible.findIndex(({ thread }) => thread === selectedParent);
-      const item =
-        typeof target === "number"
-          ? visible[target]
-          : target === "next"
-            ? (visible[current + 1] ?? visible[0])
-            : visible.at(current > 0 ? current - 1 : -1);
-      if (item) openThread(item.thread);
-    },
-  );
-  const family = selection ? childrenByParent.get(selection.parent) : undefined;
-  const selectedChild =
-    family && selection?.child
-      ? [...family.working, ...family.recent, ...family.older].find(
-          ({ thread }) => missionThreadKey(thread) === selection.child,
-        )?.thread
-      : undefined;
-  function back() {
-    if (selectedParent && selectedChild) {
-      openThread(
-        selectedParent,
-        undefined,
-        selectedChild.lineage.sideChat ? "sideChats" : "agents",
-      );
-    } else if (!wide && selectedParent && selection?.panel && selection.panel !== "thread") {
-      openThread(selectedParent);
-    } else closeThread();
-  }
+  const open = useMissionNavigation({
+    order: visible.map(({ thread }) => missionThreadKey(thread)),
+    enabled: true,
+    letters: !timeline && !creating,
+  });
+  const openThread: OpenThread = (parent, child, panel) =>
+    open(
+      scopeThreadRef(parent.environmentId, parent.id),
+      child && scopeThreadRef(child.environmentId, child.id),
+      panel === "agents",
+    );
   const onKeyDown = useStableCallback((event: KeyboardEvent) => {
     if (
-      event.ctrlKey ||
-      event.metaKey ||
-      event.altKey ||
-      event.shiftKey ||
+      event.key !== "Escape" ||
+      event.repeat ||
       event.isComposing ||
       isEditableFocused(event.target)
     )
       return false;
-    if ((!timeline || selectedParent) && !creating && (event.key === "j" || event.key === "k")) {
-      navigate(event, event.key === "j" ? "next" : "previous");
-      return;
-    }
-    if (event.key !== "Escape" || event.repeat) return false;
     if (creating) setCreating(false);
-    else if (selectedParent) back();
     else if (timeline) setTimeline(false);
     else return false;
     event.preventDefault();
     event.stopPropagation();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the same thread order across the inbox and its chat pages.
-  useEffect(() => {
-    const commands: CommandHandlers = {
-      "thread.previous": (event) => navigate(event, "previous"),
-      "thread.next": (event) => navigate(event, "next"),
-    };
-    for (const [index, command] of THREAD_JUMP_KEYBINDING_COMMANDS.entries())
-      commands[command] = (event) => navigate(event, index);
-    const when = (event: KeyboardEvent) =>
-      !isCommandPaletteOpen() &&
-      !isModelPickerOpen() &&
-      !isRecentThreadSwitcherOpen() &&
-      event.target instanceof Element &&
-      !event.target.closest('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]');
-    const release = registerCommands(commands, { capture: true, when });
-    const releaseKeys = registerCommands({}, { when, onKeyDown });
-    return () => {
-      release();
-      releaseKeys();
-    };
-  }, [navigate, onKeyDown]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismiss inbox views only while this route owns keyboard input
+  useEffect(() => registerCommands({}, { when: missionShortcutAllowed, onKeyDown }), [onKeyDown]);
   const { environments } = useEnvironments();
   const labels = new Map(
     projects.map((p) => {
@@ -744,7 +670,7 @@ export function MissionControlView() {
       return [projectKey(p), env ? p.title + " · " + env : p.title];
     }),
   );
-  const showInbox = !timeline && !selectedParent;
+  const showInbox = !timeline;
   const withSummary = useMissionSummaries(
     showInbox && workingOpen ? [...working, ...workingAgents.map(({ agent }) => agent)] : [],
     showInbox ? [...(unreadOpen ? unread : []), ...(recentOpen ? recentlyRead : [])] : [],
@@ -775,229 +701,196 @@ export function MissionControlView() {
       ref={page}
       className="@container/control h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      {selectedParent && selectedProject ? (
-        <MissionControlThreadPane
-          key={missionThreadKey(selectedParent)}
-          parent={selectedParent}
-          project={selectedProject}
-          projectLabel={labels.get(projectKey(selectedProject)) ?? selectedProject.title}
-          child={selectedChild}
-          groups={family}
-          wide={wide}
-          panel={selection?.panel}
-          onPanel={(panel) => openThread(selectedParent, undefined, panel)}
-          onBack={back}
-          onSideChatOpened={(sideChat) => {
-            // A fork can finish after the user has switched pages.
-            setSelection((current) =>
-              current === selection && current
-                ? { parent: current.parent, child: missionThreadKey(sideChat) }
-                : current,
-            );
-          }}
-          onSelect={(child) => openThread(selectedParent, child)}
-          onClose={closeThread}
-        />
-      ) : (
-        <>
-          <WorkspacePageHeader
-            electron={isElectron}
-            className="border-b pl-(--workspace-controls-left)!"
+      <WorkspacePageHeader
+        electron={isElectron}
+        className="border-b pl-(--workspace-controls-left)!"
+      >
+        <div className="[-webkit-app-region:no-drag]">
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            aria-label={gt`Back`}
+            data-link-hint-target
+            onClick={() => void navigateToMainApp()}
           >
-            <div className="[-webkit-app-region:no-drag]">
-              <Button
-                size="icon-sm"
-                variant="ghost-muted"
-                aria-label={gt`Back`}
-                data-link-hint-target
-                onClick={() => void navigateToMainApp()}
-              >
-                <ArrowLeftIcon />
-              </Button>
-            </div>
-            <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold @max-xl/control:sr-only">
-              <LayoutGridIcon className="size-4 shrink-0" />
-              <span className="truncate">{gt`Control Plane`}</span>
-            </h1>
-            <div
-              data-workspace-titlebar-controls
-              className="flex min-w-0 items-center gap-1 [-webkit-app-region:no-drag] @max-xl/control:flex-1"
+            <ArrowLeftIcon />
+          </Button>
+        </div>
+        <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold @max-xl/control:sr-only">
+          <LayoutGridIcon className="size-4 shrink-0" />
+          <span className="truncate">{gt`Control Plane`}</span>
+        </h1>
+        <div
+          data-workspace-titlebar-controls
+          className="flex min-w-0 items-center gap-1 [-webkit-app-region:no-drag] @max-xl/control:flex-1"
+        >
+          <div className="flex items-center">
+            <Button
+              size="compact"
+              variant={timeline ? "ghost-muted" : "outline"}
+              aria-pressed={!timeline}
+              onClick={() => setTimeline(false)}
             >
-              <div className="flex items-center">
-                <Button
-                  size="compact"
-                  variant={timeline ? "ghost-muted" : "outline"}
-                  aria-pressed={!timeline}
-                  onClick={() => setTimeline(false)}
-                >
-                  <InboxIcon />
-                  <span className="@max-2xl/control:sr-only">{gt`Inbox`}</span>
-                  {attention.length > 0 && (
-                    <span className="rounded bg-warning-surface px-1 text-warning-foreground">
-                      <span className="sr-only">{gt`Needs you`}</span>
-                      {attention.length}
-                    </span>
-                  )}
-                </Button>
-                <Button
-                  size="compact"
-                  variant={timeline ? "outline" : "ghost-muted"}
-                  aria-pressed={timeline}
-                  onClick={() => {
-                    setCreating(false);
-                    setTimeline(true);
-                  }}
-                >
-                  <ChartNoAxesGanttIcon />
-                  <span className="@max-2xl/control:sr-only">{gt`Timeline`}</span>
-                </Button>
-              </div>
-              <RecentMainChatsButton />
-              {activeFilter && (
-                <Button size="icon-xs" variant="ghost-muted" onClick={() => onFilter(null)}>
-                  <XIcon />
-                  <span className="sr-only">
-                    <T>Show all projects</T>
-                  </span>
-                </Button>
+              <InboxIcon />
+              <span className="@max-2xl/control:sr-only">{gt`Inbox`}</span>
+              {attention.length > 0 && (
+                <span className="rounded bg-warning-surface px-1 text-warning-foreground">
+                  <span className="sr-only">{gt`Needs you`}</span>
+                  {attention.length}
+                </span>
               )}
-              <div className="ms-auto min-w-0 max-w-[min(28cqw,15rem)]">
-                <ProjectPicker
-                  projects={projects}
-                  labels={labels}
-                  value={activeFilter}
-                  onChange={onFilter}
-                  allowAll
-                />
-              </div>
-              {!timeline && (
-                <Button
-                  size="compact"
-                  disabled={!projects.length}
-                  aria-expanded={creating}
-                  aria-label={creating ? gt`Close` : gt`New chat`}
-                  onClick={() => setCreating(!creating)}
-                >
-                  {creating ? <XIcon /> : <PlusIcon />}
-                  <span className="@max-3xl/control:sr-only">
-                    {creating ? gt`Close` : gt`New chat`}
-                  </span>
-                </Button>
-              )}
-            </div>
-          </WorkspacePageHeader>
-          <div
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 @3xl/control:px-7"
-            key={timeline ? "timeline" : "inbox"}
-            ref={timeline ? undefined : restoreScroll}
-            onScroll={
-              timeline
-                ? undefined
-                : (event) => {
-                    scrollTop.current = event.currentTarget.scrollTop;
-                  }
-            }
-          >
-            {creating && (
-              <NewThread
-                key={activeFilter}
-                projects={data.scopedProjects}
-                labels={labels}
-                onSent={(parent) => {
-                  setCreating(false);
-                  setWorkingOpen(true);
-                  setSelection((current) =>
-                    current === selection ? { parent, child: undefined } : current,
-                  );
-                }}
-              />
-            )}
-            {timeline ? (
-              <MissionControlTimeline
-                items={[...groups.working, ...groups.recent, ...groups.older]}
-                childrenByParent={childrenByParent}
-                now={now}
-                onOpen={openThread}
-              />
-            ) : (
-              <div data-control-plane-inbox="" role="group" aria-label={gt`Inbox`}>
-                <Section
-                  label={gt`Working`}
-                  count={workingCount}
-                  expanded={workingOpen}
-                  toggle={() => setWorkingOpen(!workingOpen)}
-                >
-                  {workingCount ? (
-                    <div className="grid gap-3 pb-2 @3xl/control:grid-cols-2 @7xl/control:grid-cols-3">
-                      {rows(working, true)}
-                      {workingAgents.map(({ parent, agent }) => (
-                        <MissionAgentCard
-                          key={threadKey(agent)}
-                          parent={parent}
-                          now={now}
-                          item={withSummary(agent)}
-                          onSelect={(child) => openThread(parent, child)}
-                        />
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="px-2 pb-2 text-sm text-muted-foreground">{gt`No active threads`}</p>
-                  )}
-                </Section>
-                {unread.length > 0 && (
-                  <Section
-                    label={gt`Unread results`}
-                    count={unread.length}
-                    expanded={unreadOpen}
-                    toggle={() => setUnreadOpen(!unreadOpen)}
-                  >
-                    {rows(unread)}
-                  </Section>
-                )}
-                <Section
-                  label={gt`Recently completed`}
-                  count={recentlyRead.length}
-                  expanded={recentOpen}
-                  toggle={() => setRecentOpen(!recentOpen)}
-                >
-                  {rows(recentlyRead)}
-                </Section>
-                <Section
-                  label={gt`Older threads`}
-                  count={data.olderCount}
-                  expanded={olderExpanded}
-                  toggle={() => setOlderExpanded(!olderExpanded)}
-                >
-                  {rows(groups.older)}
-                  {data.olderFailed ? (
-                    <div
-                      role="alert"
-                      className="flex items-center gap-2 text-xs text-destructive-foreground"
-                    >
-                      {gt`Could not load older threads.`}
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={data.retryOlder}
-                      >{gt`Retry`}</Button>
-                    </div>
-                  ) : data.olderLoading ? (
-                    <p className="p-2 text-xs text-muted-foreground">{gt`Loading…`}</p>
-                  ) : (
-                    groups.older.length < data.olderCount && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setOlderLimit(olderLimit + PAGE_SIZE)}
-                      >{gt`Show more`}</Button>
-                    )
-                  )}
-                </Section>
-              </div>
-            )}
+            </Button>
+            <Button
+              size="compact"
+              variant={timeline ? "outline" : "ghost-muted"}
+              aria-pressed={timeline}
+              onClick={() => {
+                setCreating(false);
+                setTimeline(true);
+              }}
+            >
+              <ChartNoAxesGanttIcon />
+              <span className="@max-2xl/control:sr-only">{gt`Timeline`}</span>
+            </Button>
           </div>
-        </>
-      )}
+          <RecentMainChatsButton />
+          {activeFilter && (
+            <Button size="icon-xs" variant="ghost-muted" onClick={() => onFilter(null)}>
+              <XIcon />
+              <span className="sr-only">
+                <T>Show all projects</T>
+              </span>
+            </Button>
+          )}
+          <div className="ms-auto min-w-0 max-w-[min(28cqw,15rem)]">
+            <ProjectPicker
+              projects={projects}
+              labels={labels}
+              value={activeFilter}
+              onChange={onFilter}
+              allowAll
+            />
+          </div>
+          {!timeline && (
+            <Button
+              size="compact"
+              disabled={!projects.length}
+              aria-expanded={creating}
+              aria-label={creating ? gt`Close` : gt`New chat`}
+              onClick={() => setCreating(!creating)}
+            >
+              {creating ? <XIcon /> : <PlusIcon />}
+              <span className="@max-3xl/control:sr-only">
+                {creating ? gt`Close` : gt`New chat`}
+              </span>
+            </Button>
+          )}
+        </div>
+      </WorkspacePageHeader>
+      <div
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 @3xl/control:px-7"
+        key={timeline ? "timeline" : "inbox"}
+        ref={timeline ? undefined : restoreScroll}
+        onScroll={
+          timeline
+            ? undefined
+            : (event) => {
+                inboxScrollTop = event.currentTarget.scrollTop;
+              }
+        }
+      >
+        {creating && (
+          <NewThread
+            key={activeFilter}
+            projects={data.scopedProjects}
+            labels={labels}
+            onSent={(parent) => {
+              setCreating(false);
+              setWorkingOpen(true);
+              if (page.current) open(parseThreadKey(parent));
+            }}
+          />
+        )}
+        {timeline ? (
+          <MissionControlTimeline
+            items={[...groups.working, ...groups.recent, ...groups.older]}
+            childrenByParent={childrenByParent}
+            now={now}
+            onOpen={openThread}
+          />
+        ) : (
+          <div data-control-plane-inbox="" role="group" aria-label={gt`Inbox`}>
+            <Section
+              label={gt`Working`}
+              count={workingCount}
+              expanded={workingOpen}
+              toggle={() => setWorkingOpen(!workingOpen)}
+            >
+              {workingCount ? (
+                <div className="grid gap-3 pb-2 @3xl/control:grid-cols-2 @7xl/control:grid-cols-3">
+                  {rows(working, true)}
+                  {workingAgents.map(({ parent, agent }) => (
+                    <MissionAgentCard
+                      key={threadKey(agent)}
+                      parent={parent}
+                      now={now}
+                      item={withSummary(agent)}
+                      onSelect={(child) => openThread(parent, child)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <p className="px-2 pb-2 text-sm text-muted-foreground">{gt`No active threads`}</p>
+              )}
+            </Section>
+            {unread.length > 0 && (
+              <Section
+                label={gt`Unread results`}
+                count={unread.length}
+                expanded={unreadOpen}
+                toggle={() => setUnreadOpen(!unreadOpen)}
+              >
+                {rows(unread)}
+              </Section>
+            )}
+            <Section
+              label={gt`Recently completed`}
+              count={recentlyRead.length}
+              expanded={recentOpen}
+              toggle={() => setRecentOpen(!recentOpen)}
+            >
+              {rows(recentlyRead)}
+            </Section>
+            <Section
+              label={gt`Older threads`}
+              count={data.olderCount}
+              expanded={olderExpanded}
+              toggle={() => setOlderExpanded(!olderExpanded)}
+            >
+              {rows(groups.older)}
+              {data.olderFailed ? (
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 text-xs text-destructive-foreground"
+                >
+                  {gt`Could not load older threads.`}
+                  <Button size="xs" variant="outline" onClick={data.retryOlder}>{gt`Retry`}</Button>
+                </div>
+              ) : data.olderLoading ? (
+                <p className="p-2 text-xs text-muted-foreground">{gt`Loading…`}</p>
+              ) : (
+                groups.older.length < data.olderCount && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setOlderLimit(olderLimit + PAGE_SIZE)}
+                  >{gt`Show more`}</Button>
+                )
+              )}
+            </Section>
+          </div>
+        )}
+      </div>
     </SidebarInset>
   );
 }

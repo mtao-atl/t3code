@@ -110,7 +110,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   {
     key: "escape",
     command: "thread.stop",
-    when: "!terminalFocus && !previewFocus && (!editableFocus || (composerFocus && composerEmpty))",
+    when: "!missionControlPreview && !terminalFocus && !previewFocus && (!editableFocus || (composerFocus && composerEmpty))",
   },
   { key: "mod+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
   { key: "alt+arrowup", command: "thread.editQueuedMessage", when: "composerFocus" },

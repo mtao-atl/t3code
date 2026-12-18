@@ -32,7 +32,6 @@ import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import type { Thread } from "../../types";
 
 const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorage);
 
@@ -60,7 +59,6 @@ export function useSideChat(input: {
     readonly modelSelection: ModelSelection | undefined;
   };
   readonly onError: (message: string) => void;
-  readonly onOpened?: ((sideChat: Thread) => void) | undefined;
 }) {
   const m = useMessages();
   const pendingRef = useRef(false);
@@ -217,7 +215,6 @@ export function useSideChat(input: {
       if (draft !== undefined) drafts.setPrompt(targetRef, draft);
     }
     openPanel(() => useRightPanelStore.getState().openThread(threadRef, targetThreadId));
-    input.onOpened?.(sideChat);
     return true;
   };
   const begin = async (content: SideChatStart) => {

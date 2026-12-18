@@ -226,10 +226,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
       const routeRef = resolveThreadRouteRef(
         router.matchRoutes(router.latestLocation).at(-1)?.params ?? {},
       );
-      const current = routeRef
-        ? main.mainChatOf(scopedThreadKey(routeRef))
-        : document.querySelector<HTMLElement>("[data-control-plane-preview]")?.dataset
-            .controlPlanePreview;
+      const current = routeRef ? main.mainChatOf(scopedThreadKey(routeRef)) : null;
       const covered = keys[0] === undefined || current !== keys[0];
       return { keys, options: { backwards, covered, ownCount } };
     }

@@ -228,8 +228,59 @@ const runExcerptsAtom = Atom.family((key: string) => {
   });
 });
 
+function familyThreads(
+  parent: Thread,
+  directChildren: ReadonlyMap<string, Thread[]>,
+  rolledBackOnlyChildThreadIds?: ReadonlySet<ThreadId>,
+) {
+  const key = missionThreadKey(parent);
+  const direct = directChildren.get(key);
+  if (!direct) return [];
+  // Nested agents have no top-level row of their own. Keep them with their listed ancestor.
+  const children: Thread[] = [];
+  const queue = [...direct];
+  const seen = new Set([key]);
+  for (const child of queue) {
+    const childKey = missionThreadKey(child);
+    if (seen.has(childKey)) continue;
+    seen.add(childKey);
+    if (child.environmentId === parent.environmentId && rolledBackOnlyChildThreadIds?.has(child.id))
+      continue;
+    children.push(child);
+    const descendants = directChildren.get(childKey);
+    if (descendants) queue.push(...descendants);
+  }
+  return children;
+}
+
+export function useMissionThreadGroups(parent: Thread) {
+  const now = Date.parse(`${useNowMinute()}:00Z`);
+  const threads = useQuietThreadShells();
+  const projects = useProjects();
+  const localVisits = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const projection = useQuietThreadProjection({
+    environmentId: parent.environmentId,
+    threadId: parent.id,
+  })?.projection;
+  const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(projection);
+  const nativeChildren = new Map<string, OrchestrationV2Subagent>();
+  for (const [threadId, agent] of selectLatestSubagentsByChildThread(eligible)) {
+    if (agent.origin === "provider_native")
+      nativeChildren.set(threadKey({ environmentId: parent.environmentId, threadId }), agent);
+  }
+  const children = familyThreads(
+    parent,
+    indexMissionChildren(threads),
+    rolledBackOnlyChildThreadIds,
+  );
+  if (!children.length) return undefined;
+  const byProject = new Map(
+    projects.map((p) => [projectKey({ environmentId: p.environmentId, projectId: p.id }), p]),
+  );
+  return groupThreads(children, byProject, now, { nativeChildren, localVisits });
+}
+
 export function useMissionControlData(input: {
-  readonly parentKey: string | undefined;
   readonly filterKey: string | null;
   readonly olderExpanded: boolean;
   readonly olderLimit: number;
@@ -250,52 +301,14 @@ export function useMissionControlData(input: {
   const visible = filteredProject
     ? parents.filter((thread) => byProject.get(projectKey(thread)) === filteredProject)
     : parents;
-  const selectedParent = input.parentKey
-    ? visible.find((thread) => missionThreadKey(thread) === input.parentKey)
-    : undefined;
-  const projection = useQuietThreadProjection(
-    selectedParent
-      ? { environmentId: selectedParent.environmentId, threadId: selectedParent.id }
-      : null,
-  )?.projection;
-  const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(projection);
-  const nativeChildren = new Map<string, OrchestrationV2Subagent>();
-  if (selectedParent) {
-    for (const [threadId, agent] of selectLatestSubagentsByChildThread(eligible)) {
-      if (agent.origin === "provider_native")
-        nativeChildren.set(
-          threadKey({ environmentId: selectedParent.environmentId, threadId }),
-          agent,
-        );
-    }
-  }
   const directChildren = indexMissionChildren(threads);
   const childrenByParent = new Map<string, MissionGroups>();
   const parentActivity = new Map<string, "working" | "recent">();
   for (const parent of visible) {
     const key = missionThreadKey(parent);
-    const direct = directChildren.get(key);
-    if (!direct) continue;
-    // Nested agents have no top-level row of their own. Keep them with their listed ancestor.
-    const children: Thread[] = [];
-    const queue = [...direct];
-    const seen = new Set([key]);
-    for (const child of queue) {
-      const childKey = missionThreadKey(child);
-      if (seen.has(childKey)) continue;
-      seen.add(childKey);
-      if (
-        parent === selectedParent &&
-        child.environmentId === parent.environmentId &&
-        rolledBackOnlyChildThreadIds.has(child.id)
-      )
-        continue;
-      children.push(child);
-      const descendants = directChildren.get(childKey);
-      if (descendants) queue.push(...descendants);
-    }
+    const children = familyThreads(parent, directChildren);
     if (!children.length) continue;
-    const family = groupThreads(children, byProject, now, { nativeChildren, localVisits });
+    const family = groupThreads(children, byProject, now, { localVisits });
     childrenByParent.set(key, family);
     if (family.working.length > 0) parentActivity.set(key, "working");
     else if (family.unreadSideChats > 0) parentActivity.set(key, "recent");
@@ -334,9 +347,7 @@ export function useMissionControlData(input: {
     projects,
     scopedProjects,
     filteredProject,
-    selectedProject: selectedParent && byProject.get(projectKey(selectedParent)),
     childrenByParent,
-    selectedParent,
     now,
   };
 }

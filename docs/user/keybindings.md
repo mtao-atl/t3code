@@ -82,7 +82,8 @@ The last matching rule in `keybindings.json` wins, even across different command
 
 ## Commands with special behavior
 
-- `thread.stop` (`Escape`): Interrupts the running turn when no dialog, menu, Find bar, or text input (except an empty composer) has focus.
+- In the main window, press `Escape` to dismiss the open menu, editor or side chat, then press it again to return to Control Plane. Work keeps running. To interrupt a turn, click **Stop generation** or bind `thread.stop` to another key. In a thread pop-out, `Escape` still stops the running turn.
+- In a thread, `mod+t` (`rightPanel.new`) starts a side chat when the tools panel is closed. Press `mod+o` (`missionControl.openMainThread`) to return to the main conversation. Drag the divider or focus it and use the arrow keys to resize the shared Side chats and Agents panel.
 - `thread.popout` (desktop only) opens the thread in its own window or returns it to the main window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
 - `thread.previousTurn` / `thread.nextTurn` (unbound by default): Jumps to the previous or next prompt in the open thread, like the minimap arrows.
