@@ -2,6 +2,7 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
@@ -573,7 +574,7 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section>
+    <section aria-label={label}>
       <h2>
         <button
           type="button"
@@ -599,17 +600,15 @@ export function MissionControlView() {
   const [timeline, setTimeline] = useState(false);
   const [filterKey, setFilterKey] = useState<string | null>(null);
   const [attentionOpen, setAttentionOpen] = useState(true);
+  const [unreadOpen, setUnreadOpen] = useState(true);
   const [workingOpen, setWorkingOpen] = useState(true);
   const [recentOpen, setRecentOpen] = useState(true);
   const [olderExpanded, setOlderExpanded] = useState(false);
   const [olderLimit, setOlderLimit] = useState(PAGE_SIZE);
   function openThread(parent: Thread, child?: Thread) {
-    if (!child && selection?.child && selection.parent === missionThreadKey(parent)) {
-      // Move focus before the child unmounts so workspace recovery cannot enter Insert mode.
-      inbox.current
-        ?.querySelector<HTMLElement>("[data-control-plane-preview] button")
-        ?.focus({ preventScroll: true });
-    }
+    // Reading a result moves its row. Keep focus off the outgoing row or child so recovery
+    // doesn't enter Insert mode in the parent.
+    inbox.current?.focus({ preventScroll: true });
     setTimeline(false);
     setCreating(false);
     setSelection({ parent: missionThreadKey(parent), child: child && missionThreadKey(child) });
@@ -633,7 +632,15 @@ export function MissionControlView() {
     filteredProject,
     now,
     groups,
+    unread,
+    recentlyRead,
+    resultParents,
   } = data;
+  function openResult(item: MissionControlItem) {
+    const parent = resultParents.get(missionThreadKey(item.thread));
+    if (parent) openThread(parent, item.thread);
+    else openThread(item.thread);
+  }
   const activeFilter = filteredProject ? projectKey(filteredProject) : null;
   const attention: MissionControlItem[] = [];
   const working: MissionControlItem[] = [];
@@ -642,10 +649,15 @@ export function MissionControlView() {
     if (needsInput(item) || family?.working.some(needsInput)) attention.push(item);
     else working.push(item);
   }
+  // A child result opens in its parent and must not take a main-chat shortcut slot.
+  const unreadMain = unreadOpen
+    ? unread.filter((item) => !resultParents.has(missionThreadKey(item.thread)))
+    : [];
   const visible = [
     ...(attentionOpen ? attention : []),
+    ...unreadMain,
     ...(workingOpen ? working : []),
-    ...(recentOpen ? groups.recent : []),
+    ...(recentOpen ? recentlyRead : []),
     ...groups.older,
   ];
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -736,25 +748,62 @@ export function MissionControlView() {
   );
   const withSummary = useMissionSummaries(
     timeline ? [] : groups.working,
-    timeline || !recentOpen ? [] : groups.recent,
+    timeline ? [] : [...unreadMain, ...(recentOpen ? recentlyRead : [])],
     timeline ? [] : groups.older,
   );
   const rows = (items: readonly MissionControlItem[]) =>
-    items.map((item) => (
-      <ThreadRow
-        key={threadKey(item)}
-        item={withSummary(item)}
-        jumpLabel={jumpLabels.get(item.thread)}
-        now={now}
-        family={childrenByParent.get(missionThreadKey(item.thread))}
-        selection={selection}
-        projectLabel={labels.get(projectKey(item.project)) ?? item.project.title}
-        filtered={filteredProject === item.project}
-        onOpen={openThread}
-        onFilter={onFilter}
-      />
-    ));
-  const first = visible[0] && withSummary(visible[0]);
+    items.map((item) => {
+      const owner = resultParents.get(missionThreadKey(item.thread));
+      if (owner) {
+        const Icon = item.thread.lineage.sideChat ? MessageSquareIcon : GitForkIcon;
+        return (
+          <button
+            key={threadKey(item)}
+            type="button"
+            data-link-hint-target
+            className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg p-2 text-start hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            onClick={() => openResult(item)}
+          >
+            <MissionAvatar thread={item.thread} size={30} />
+            <span className="min-w-0 flex-1">
+              <span dir="auto" className="block truncate text-sm font-semibold">
+                <span
+                  role="img"
+                  aria-label={gt`Unread result`}
+                  className="me-1.5 inline-block size-2 rounded-full bg-info align-middle"
+                />
+                {item.thread.lineage.sideChat
+                  ? item.thread.title
+                  : formatSubagentDisplayTitle(item.thread.title)}
+              </span>
+              <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                <Icon className="size-3 shrink-0" />
+                <span
+                  className="truncate"
+                  dir="auto"
+                >{gt`Part of ${{ thread: owner.title }}`}</span>
+              </span>
+            </span>
+          </button>
+        );
+      }
+      return (
+        <ThreadRow
+          key={threadKey(item)}
+          item={withSummary(item)}
+          jumpLabel={jumpLabels.get(item.thread)}
+          now={now}
+          family={childrenByParent.get(missionThreadKey(item.thread))}
+          selection={selection}
+          projectLabel={labels.get(projectKey(item.project)) ?? item.project.title}
+          filtered={filteredProject === item.project}
+          onOpen={openThread}
+          onFilter={onFilter}
+        />
+      );
+    });
+  const top = (attentionOpen && attention[0]) || (unreadOpen && unread[0]) || visible[0];
+  const first = top && withSummary(top);
   const preview = selectedParent && selectedProject;
   return (
     <SidebarInset
@@ -863,6 +912,9 @@ export function MissionControlView() {
         ) : (
           <div
             ref={inbox}
+            tabIndex={-1}
+            role="group"
+            aria-label={gt`Inbox`}
             className="flex min-h-0 flex-1 overflow-hidden rounded-xl border bg-card"
           >
             <div
@@ -882,6 +934,16 @@ export function MissionControlView() {
                   {rows(attention)}
                 </Section>
               )}
+              {unread.length > 0 && (
+                <Section
+                  label={gt`Unread results`}
+                  count={unread.length}
+                  expanded={unreadOpen}
+                  toggle={() => setUnreadOpen(!unreadOpen)}
+                >
+                  {rows(unread)}
+                </Section>
+              )}
               <Section
                 label={gt`Working`}
                 count={working.length}
@@ -892,11 +954,11 @@ export function MissionControlView() {
               </Section>
               <Section
                 label={gt`Recently completed`}
-                count={groups.recent.length}
+                count={recentlyRead.length}
                 expanded={recentOpen}
                 toggle={() => setRecentOpen(!recentOpen)}
               >
-                {rows(groups.recent)}
+                {rows(recentlyRead)}
               </Section>
               <Section
                 label={gt`Older threads`}
@@ -972,7 +1034,7 @@ export function MissionControlView() {
                       data-link-hint-target
                       size="sm"
                       variant="outline"
-                      onClick={() => openThread(first.thread)}
+                      onClick={() => openResult(first)}
                     >{gt`Open thread`}</Button>
                   </>
                 ) : (

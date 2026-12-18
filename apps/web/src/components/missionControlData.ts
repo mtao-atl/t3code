@@ -139,7 +139,7 @@ function groupThreads(
     const since = toServerClock(thread.environmentId, now) - 86_400_000;
     const recentRun = completedAt && Date.parse(completedAt) > since;
     let unread = false;
-    if (completed && status === "ready" && recentRun) {
+    if (completed && status === "ready" && completedAt) {
       const lastVisitedAt = resolveThreadLastVisitedAt(
         thread.lastVisitedAt,
         options.localVisits[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
@@ -158,7 +158,7 @@ function groupThreads(
       (thread.settledOverride === "settled" || (completedAt && !recentRun));
     const activity = options.parentActivity?.get(missionThreadKey(thread));
     if ((status !== "ready" && !retiredFailure) || activity === "working") working.push(item);
-    else if (recentRun || activity === "recent") recent.push(item);
+    else if (unread || recentRun || activity === "recent") recent.push(item);
     else older.push(item);
   }
   working.sort(
@@ -272,6 +272,8 @@ export function useMissionControlData(input: {
   const directChildren = indexMissionChildren(threads);
   const childrenByParent = new Map<string, MissionGroups>();
   const parentActivity = new Map<string, "working" | "recent">();
+  const unread: MissionControlItem[] = [];
+  const resultParents = new Map<string, Thread>();
   for (const parent of visible) {
     const key = missionThreadKey(parent);
     const direct = directChildren.get(key);
@@ -297,10 +299,21 @@ export function useMissionControlData(input: {
     if (!children.length) continue;
     const family = groupThreads(children, byProject, now, { nativeChildren, localVisits });
     childrenByParent.set(key, family);
+    // A child can finish while its parent is still running or waiting for an answer.
+    for (const item of family.recent) {
+      if (!item.unread || item.thread.lineage.workflowStep) continue;
+      unread.push(item);
+      resultParents.set(missionThreadKey(item.thread), parent);
+    }
     if (family.working.length > 0) parentActivity.set(key, "working");
     else if (family.unreadSideChats > 0) parentActivity.set(key, "recent");
   }
   const groups = groupThreads(visible, byProject, now, { parentActivity, localVisits });
+  const recentlyRead: MissionControlItem[] = [];
+  for (const item of groups.recent) {
+    if (item.unread) unread.push(item);
+    else recentlyRead.push(item);
+  }
   const shelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
       environmentIds: [...configs.keys()],
@@ -318,6 +331,9 @@ export function useMissionControlData(input: {
   );
   return {
     groups: { ...groups, older },
+    unread: unread.sort(newestFirst),
+    resultParents,
+    recentlyRead,
     olderCount: groups.older.length + shelf.unloadedCount(visible),
     olderFailed,
     olderLoading: shelf.loading,
