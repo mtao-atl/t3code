@@ -1,12 +1,11 @@
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
-import {
-  resolveThreadListRowStatus,
-  type ThreadListStatus,
-} from "@t3tools/client-runtime/state/thread-status";
+import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
 import { isDelegatedAppThread } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
-import { part, plural, useGT, useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
+import { MessageSquareIcon, SearchIcon, XIcon } from "lucide-react";
+import { useState } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";
 import { cn } from "../lib/utils";
@@ -18,7 +17,9 @@ import {
   type MissionControlItem,
   type MissionGroups,
 } from "./missionControlData";
-import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { InputGroup, InputGroupAddon } from "./ui/input-group";
 
 type Translate = ReturnType<typeof useGT>;
 
@@ -178,211 +179,205 @@ function UnreadDot() {
   );
 }
 
-interface Tree {
-  readonly children: ReadonlyMap<string, readonly MissionControlItem[]>;
-  readonly onSelect: (child?: Thread) => void;
-}
-
-const nodeClass =
-  "cursor-pointer border bg-card text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
-
 export function MissionAgentCard({
   item,
   now,
   parent,
+  compact = false,
   onSelect,
 }: {
   item: MissionControlItem;
   now: number;
-  parent?: Thread;
+  parent?: Thread | undefined;
+  compact?: boolean;
   onSelect: (thread: Thread) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const { thread, status, timestamp, unread, summary } = item;
   const live = status === "preparing" || status === "working" || status === "waiting";
+  const side = thread.lineage.sideChat;
+  const state = <Status status={describeStatus(gt, status, thread, item.completed)} />;
+  const time = (
+    <time
+      className="ms-auto shrink-0 text-xs text-muted-foreground tabular-nums"
+      dateTime={timestamp}
+    >
+      {live
+        ? formatElapsedDurationLabel(timestamp, now, m)
+        : formatRelativeTimeLabel(timestamp, now, m)}
+    </time>
+  );
   return (
     <button
       type="button"
       data-link-hint-target
       onClick={() => onSelect(thread)}
       className={cn(
-        nodeClass,
-        "flex w-full min-w-0 flex-col gap-2 rounded-xl",
-        parent ? "p-4" : "p-2.5",
+        "flex w-full min-w-0 cursor-pointer flex-col text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        compact ? "gap-0.5 rounded-md px-3 py-2" : "gap-2 rounded-xl border bg-card p-4",
       )}
     >
       <span className="flex w-full min-w-0 items-center gap-2">
-        <MissionAvatar thread={thread} size={parent ? 36 : 28} />
+        {side ? (
+          <MessageSquareIcon className="h-4 w-7 shrink-0 text-muted-foreground" />
+        ) : (
+          <MissionAvatar thread={thread} size={compact ? 28 : 36} />
+        )}
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-1.5">
             <span
               className={cn(
-                "truncate",
-                parent ? "text-base" : "text-sm",
+                "min-w-0",
+                compact ? "line-clamp-2 text-sm wrap-anywhere" : "truncate text-base",
                 unread ? "font-semibold" : "font-medium",
               )}
               dir="auto"
             >
-              {formatSubagentDisplayTitle(thread.title)}
+              {side ? thread.title : formatSubagentDisplayTitle(thread.title)}
             </span>
             {unread && <UnreadDot />}
+            {compact && time}
           </span>
-          <span className="block truncate text-xs text-muted-foreground">
-            {formatModelSlugName(thread.modelSelection.model)}
-            {parent && <> · {gt`Part of ${{ thread: parent.title }}`}</>}
+          <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="truncate">
+              {formatModelSlugName(thread.modelSelection.model)}
+              {parent && (
+                <> · {gt`Part of ${{ thread: formatSubagentDisplayTitle(parent.title) }}`}</>
+              )}
+            </span>
+            {compact && state}
           </span>
         </span>
       </span>
       {summary && (
-        <span className="line-clamp-2 text-xs wrap-anywhere text-secondary-label" dir="auto">
+        <span
+          className={cn(
+            "text-xs wrap-anywhere text-secondary-label",
+            compact ? "line-clamp-1 ps-9" : "line-clamp-2",
+          )}
+          dir="auto"
+        >
           {summary}
         </span>
       )}
-      <span className="mt-auto flex w-full min-w-0 items-center gap-2">
-        <Status status={describeStatus(gt, status, thread, item.completed)} />
-        <time
-          className="ms-auto shrink-0 text-xs text-muted-foreground tabular-nums"
-          dateTime={timestamp}
-        >
-          {live
-            ? formatElapsedDurationLabel(timestamp, now, m)
-            : formatRelativeTimeLabel(timestamp, now, m)}
-        </time>
-      </span>
+      {!compact && (
+        <span className="mt-auto flex w-full min-w-0 items-center gap-2">
+          {state}
+          {time}
+        </span>
+      )}
     </button>
   );
 }
 
-function SubAgents({ owner, tree, className }: { owner: string; tree: Tree; className: string }) {
-  const gt = useGT();
-  const items = tree.children.get(owner);
-  if (!items) return null;
-  return (
-    <ol className={className}>
-      {items.map((item) => {
-        const key = missionThreadKey(item.thread);
-        const status = describeStatus(gt, item.status, item.thread, item.completed);
-        return (
-          <li
-            key={key}
-            className="relative ps-3 before:absolute before:inset-y-0 before:start-0 before:border-s before:border-muted-foreground/35 last:before:bottom-auto last:before:h-4.5 after:absolute after:start-0 after:top-4.5 after:w-2.5 after:border-t after:border-muted-foreground/35"
-          >
-            <button
-              type="button"
-              data-link-hint-target
-              onClick={() => tree.onSelect(item.thread)}
-              className={cn(
-                nodeClass,
-                "mt-1 flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-xs",
-              )}
-            >
-              <MissionAvatar thread={item.thread} size={18} />
-              <span
-                className={cn("min-w-0 flex-1 truncate", item.unread && "font-semibold")}
-                dir="auto"
-              >
-                {formatSubagentDisplayTitle(item.thread.title)}
-              </span>
-              {item.unread && <UnreadDot />}
-              <SharedTooltipTrigger
-                label={status.label}
-                render={
-                  <span
-                    role="img"
-                    aria-label={status.label}
-                    className={cn("size-1.5 shrink-0 rounded-full", status.dot)}
-                  />
-                }
-              />
-            </button>
-            <SubAgents owner={key} tree={tree} className="ms-3.5" />
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-export function MissionControlTeam({
-  parent,
-  agents,
+export function MissionThreadList({
+  items,
+  groups,
+  label,
   onSelect,
 }: {
-  parent: Thread;
-  agents: readonly MissionControlItem[];
-  onSelect: (child?: Thread) => void;
+  items: readonly MissionControlItem[];
+  groups: MissionGroups;
+  label: string;
+  onSelect: (child: Thread) => void;
 }) {
   const gt = useGT();
   const now = Date.parse(`${useNowMinute()}:00Z`);
-  const leadKey = missionThreadKey(parent);
-  const withSummary = useMissionSummaries(agents, [], []);
-  const children = new Map<string, MissionControlItem[]>();
-  for (const item of agents) {
-    const key = parentKeyOf(item.thread);
-    if (key === null) continue;
-    const member = withSummary(item);
-    const siblings = children.get(key);
-    if (siblings) siblings.push(member);
-    else children.set(key, [member]);
-  }
-  const tree: Tree = { children, onSelect };
-  const roots = children.get(leadKey) ?? [];
-  const count = agents.length;
-  const leadStatus = describeStatus(
-    gt,
-    resolveThreadListRowStatus(parent),
-    parent,
-    parent.latestRun?.status === "completed",
-  );
+  const [query, setQuery] = useState("");
+  const search = query.trim().toLocaleLowerCase();
+  const withSummary = useMissionSummaries(items, [], []);
+  const listed = new Map(items.map(({ thread }) => [missionThreadKey(thread), thread]));
+  const sections = [
+    { title: gt`Working`, rows: groups.working },
+    { title: gt`Recently completed`, rows: groups.recent },
+    { title: gt`Older threads`, rows: groups.older },
+  ]
+    .map(({ title, rows }) => ({
+      title,
+      rows: rows
+        .filter(({ thread }) => listed.has(missionThreadKey(thread)))
+        .map(withSummary)
+        .filter(
+          ({ thread, summary }) =>
+            !search ||
+            [thread.title, formatModelSlugName(thread.modelSelection.model), summary].some((text) =>
+              text?.toLocaleLowerCase().includes(search),
+            ),
+        ),
+    }))
+    .filter((section) => section.rows.length);
   return (
-    <section aria-label={gt`Delegated tasks`} className="relative py-4">
-      <p className="mb-2 text-xs text-muted-foreground">
-        {gt`${plural({ count }, { one: part`${{ count }} subagent`, other: part`${{ count }} subagents` })}`}
-      </p>
-      <div className="flex flex-col items-center">
-        <button
-          type="button"
-          data-link-hint-target
-          onClick={() => onSelect()}
-          className={cn(
-            nodeClass,
-            "flex max-w-full min-w-0 items-center gap-3 rounded-lg px-3 py-2 shadow-xs",
-          )}
-        >
-          <MissionAvatar thread={parent} size={30} />
-          <span className="min-w-0">
-            <span className="block truncate text-sm font-medium" dir="auto">
-              {parent.title}
-            </span>
-            <span className="block truncate text-xs text-muted-foreground">
-              {gt`Lead · ${{ model: formatModelSlugName(parent.modelSelection.model) }}`}
-            </span>
-          </span>
-          <span className="shrink-0 border-s ps-3">
-            <Status status={leadStatus} />
-          </span>
-        </button>
-        {roots.length > 0 && (
-          <span aria-hidden className="h-4 border-s border-muted-foreground/35" />
-        )}
-      </div>
-      {roots.length > 0 && (
-        <ol className="flex justify-center-safe overflow-x-auto pb-1">
-          {roots.map((item) => {
-            const key = missionThreadKey(item.thread);
-            return (
-              <li
-                key={key}
-                className="relative flex max-w-64 min-w-40 flex-1 flex-col px-1 pt-4 before:absolute before:inset-x-0 before:top-0 before:border-t before:border-muted-foreground/35 first:before:start-1/2 last:before:end-1/2 after:absolute after:start-1/2 after:top-0 after:h-4 after:border-s after:border-muted-foreground/35"
-              >
-                <MissionAgentCard item={item} now={now} onSelect={onSelect} />
-                <SubAgents owner={key} tree={tree} className="ms-5" />
-              </li>
-            );
-          })}
-        </ol>
+    <section aria-label={label} className="flex min-h-0 flex-1 flex-col">
+      {(items.length > 6 || query) && (
+        <div className="px-3 pt-3">
+          <InputGroup>
+            <InputGroupAddon>
+              <SearchIcon />
+            </InputGroupAddon>
+            <Input
+              type="search"
+              size="compact"
+              unstyled
+              aria-label={gt`Search`}
+              placeholder={gt`Search`}
+              value={query}
+              onValueChange={setQuery}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (query) setQuery("");
+                  else event.currentTarget.blur();
+                }
+              }}
+            />
+            {query && (
+              <InputGroupAddon align="inline-end">
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt`Clear search`}
+                  onClick={() => setQuery("")}
+                >
+                  <XIcon />
+                </Button>
+              </InputGroupAddon>
+            )}
+          </InputGroup>
+        </div>
       )}
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-2 pb-3">
+        {sections.length === 0 && (
+          <p className="p-3 text-sm text-muted-foreground">{gt`No results found.`}</p>
+        )}
+        {sections.map(({ title, rows }) => (
+          <div key={title}>
+            {sections.length > 1 && (
+              <h2 className="flex items-center gap-2 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+                {title}
+                <span className="tabular-nums">{rows.length}</span>
+              </h2>
+            )}
+            <ul className="divide-y divide-border/60">
+              {rows.map((item) => {
+                const owner = parentKeyOf(item.thread);
+                return (
+                  <li key={missionThreadKey(item.thread)}>
+                    <MissionAgentCard
+                      item={item}
+                      now={now}
+                      compact
+                      parent={owner ? listed.get(owner) : undefined}
+                      onSelect={onSelect}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }

@@ -2676,12 +2676,18 @@ export default function ChatView(props: ChatViewProps) {
     setTimelineAnchor,
   });
 
-  const previewSideChat = host === "mission-control" && serverThread?.lineage.sideChat === true;
+  // A delegated task is a remote thread's subagent.
+  const isSubagentThread =
+    activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;
+  const previewChild =
+    host === "mission-control" &&
+    serverThread !== null &&
+    (serverThread.lineage.sideChat === true || isSubagentThread);
   const focusThreadOnOpen = useStableCallback(() => {
     if (isCoarsePointer) return;
     if (!vimium) return focusComposerStable();
-    // Keep Normal mode while directing the next Insert command to the opened side chat.
-    if (previewSideChat) {
+    // Keep Normal mode and direct Insert to the opened child rather than the parent.
+    if (previewChild) {
       workspaceLayoutElement
         ?.querySelector<HTMLElement>("[data-vimium]")
         ?.focus({ preventScroll: true });
@@ -2690,7 +2696,7 @@ export default function ChatView(props: ChatViewProps) {
   useFocusComposerOnThreadOpen(
     activeThreadRef,
     workspaceLayoutElement,
-    !embedded || (previewSideChat && (vimium || !serverThread.latestRun)),
+    !embedded || (previewChild && (vimium || !serverThread.latestRun)),
     terminalUiState.terminalOpen,
     focusThreadOnOpen,
   );
@@ -3484,9 +3490,6 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   usePasteToFocusComposer(embedded ? null : activeThreadId, composerRef);
-  // A delegated task is a remote thread's subagent.
-  const isSubagentThread =
-    activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;
   // Side chats do not nest or start from subagents, and older servers would fork a listed thread.
   const sideChatsOffered =
     (!embedded || onPreviewSideChatOpened !== undefined) &&

@@ -23,6 +23,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { composerSubmissionIntentForKey } from "../composer-logic";
 import { isElectron } from "../env";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useClientSettings } from "../hooks/useSettings";
 import { useHasSoftwareKeyboard, useSoftwareKeyboardOpen } from "../hooks/useSoftwareKeyboardOpen";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -38,7 +39,11 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { formatElapsedDurationLabel, formatRelativeTimeLabel } from "../timestampFormat";
 import type { Project, Thread } from "../types";
 import { MissionAgentCard, MissionAvatar, missionTeamAgents } from "./MissionControlTeam";
-import { MissionControlThreadPane, MissionSideChats } from "./MissionControlThreadPane";
+import {
+  MissionControlThreadPane,
+  MissionSideChats,
+  type MissionPanel,
+} from "./MissionControlThreadPane";
 import { MissionControlTimeline } from "./MissionControlTimeline";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { resolveThreadStatusPill, useThreadJumpHintsVisible } from "./Sidebar.logic";
@@ -317,8 +322,8 @@ function NewThread({
   );
 }
 
-type Selection = { parent: string; child?: string | undefined; team?: boolean };
-type OpenThread = (thread: Thread, child?: Thread, team?: boolean) => void;
+type Selection = { parent: string; child?: string | undefined; panel?: MissionPanel | undefined };
+type OpenThread = (thread: Thread, child?: Thread, panel?: MissionPanel) => void;
 
 function needsInput(item: MissionControlItem) {
   return ["approval", "input", "action", "request", "failed", "limited"].includes(item.status);
@@ -453,7 +458,7 @@ function ThreadRow({
             size="compact"
             data-link-hint-target
             aria-label={gt`Agents`}
-            onClick={() => onOpen(thread, undefined, true)}
+            onClick={() => onOpen(thread, undefined, "agents")}
           >
             <GitForkIcon />
             {agents.length}
@@ -466,7 +471,7 @@ function ThreadRow({
             )}
           </Button>
         )}
-        <MissionSideChats groups={family} onSelect={(child) => onOpen(thread, child)} compact />
+        <MissionSideChats groups={family} onSelect={(child) => onOpen(thread, child)} />
         {jumpLabel ? (
           <Kbd aria-hidden>{jumpLabel}</Kbd>
         ) : (
@@ -520,7 +525,7 @@ function ThreadRow({
             size="xs"
             variant="ghost-warning"
             data-link-hint-target
-            onClick={() => onOpen(thread, activeChild.thread, true)}
+            onClick={() => onOpen(thread, activeChild.thread)}
           >
             <GitForkIcon />
             <span className="max-w-[55cqw] truncate" dir="auto">
@@ -568,6 +573,7 @@ function Section({
 export function MissionControlView() {
   const gt = useGT();
   const navigateToMainApp = useNavigateToMainApp();
+  const wide = useMediaQuery("md");
   const page = useRef<HTMLElement>(null);
   const scrollTop = useRef(0);
   const restoreScroll = useStableCallback((node: HTMLDivElement | null) => {
@@ -582,14 +588,14 @@ export function MissionControlView() {
   const [recentOpen, setRecentOpen] = useState(true);
   const [olderExpanded, setOlderExpanded] = useState(false);
   const [olderLimit, setOlderLimit] = useState(PAGE_SIZE);
-  function openThread(parent: Thread, child?: Thread, team = false) {
+  function openThread(parent: Thread, child?: Thread, panel?: MissionPanel) {
     // Keep focus on the page while the outgoing conversation unmounts.
     page.current?.focus({ preventScroll: true });
     setCreating(false);
     setSelection({
       parent: missionThreadKey(parent),
       child: child && missionThreadKey(child),
-      team,
+      panel,
     });
   }
   function closeThread() {
@@ -675,8 +681,14 @@ export function MissionControlView() {
         )?.thread
       : undefined;
   function back() {
-    if (selectedParent && (selectedChild || selection?.team)) {
-      openThread(selectedParent, undefined, !!selectedChild && selection?.team);
+    if (selectedParent && selectedChild) {
+      openThread(
+        selectedParent,
+        undefined,
+        selectedChild.lineage.sideChat ? "sideChats" : "agents",
+      );
+    } else if (!wide && selectedParent && selection?.panel && selection.panel !== "thread") {
+      openThread(selectedParent);
     } else closeThread();
   }
   const onKeyDown = useStableCallback((event: KeyboardEvent) => {
@@ -771,8 +783,9 @@ export function MissionControlView() {
           projectLabel={labels.get(projectKey(selectedProject)) ?? selectedProject.title}
           child={selectedChild}
           groups={family}
-          team={selection?.team === true}
-          onTeam={() => openThread(selectedParent, undefined, true)}
+          wide={wide}
+          panel={selection?.panel}
+          onPanel={(panel) => openThread(selectedParent, undefined, panel)}
           onBack={back}
           onSideChatOpened={(sideChat) => {
             // A fork can finish after the user has switched pages.
@@ -782,9 +795,7 @@ export function MissionControlView() {
                 : current,
             );
           }}
-          onSelect={(child) =>
-            openThread(selectedParent, child, !!child && !child.lineage.sideChat)
-          }
+          onSelect={(child) => openThread(selectedParent, child)}
           onClose={closeThread}
         />
       ) : (
@@ -925,7 +936,7 @@ export function MissionControlView() {
                           parent={parent}
                           now={now}
                           item={withSummary(agent)}
-                          onSelect={(child) => openThread(parent, child, true)}
+                          onSelect={(child) => openThread(parent, child)}
                         />
                       ))}
                     </div>
