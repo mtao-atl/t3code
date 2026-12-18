@@ -15,6 +15,10 @@ test(
     const preview = browser.locator("[data-control-plane-preview]");
     const columns = browser.locator("[data-control-plane-preview] [data-chat-column]");
     await inbox.getByText("first fixture turn complete", { exact: false }).waitFor();
+    const results = inbox.getByRole("region", "Unread results");
+    const completed = inbox.getByRole("region", "Recently completed");
+    await expect(results.getByRole("link", /Restore tabs/)).toBeVisible();
+    await expect(completed.getByRole("link", /Restore tabs/)).toHaveCount(0);
     const unread = inbox
       .getByRole("link", "Restore tabs", { exact: false })
       .getByRole("img", "Unread result");
@@ -25,13 +29,17 @@ test(
     await browser.locator("main article a").tap();
     await columns.waitFor();
     await expect(preview.getByRole("button", /^Team/)).toHaveCount(0);
+    await expect(results).toHaveCount(0);
+    await expect(completed.getByRole("link", /Restore tabs/)).toBeVisible();
     await app.screenshot("solo-inbox");
     await browser.keyboard.press("Escape");
+    await expect(preview).toBeHidden();
     await screen.getByRole("textbox", "Restore tabs").waitFor();
     await expect(unread).toHaveCount(0);
     await screen.getByRole("button", "Send").tap();
     await inbox.getByText("second fixture turn complete", { exact: false }).waitFor();
     await expect(unread).toBeVisible();
+    await expect(results.getByRole("link", /Restore tabs/)).toBeVisible();
     await browser.locator("main article a").tap();
     await expect(screen.getByText("Keep pinned tabs")).toBeVisible();
     await preview.getByRole("button", "New side chat", { exact: false }).waitFor();
@@ -109,15 +117,17 @@ test(
     const sideBadge = browser.locator("main article").getByRole("img", /^Unread side chats/);
     await expect(sideBadge).toHaveAttribute("aria-label", "Unread side chats (2)");
     await expect(unread).toHaveCount(0);
+    await expect(results.getByRole("button", /Check the tab order/)).toBeVisible();
     await app.screenshot("unread-side-chats");
     await sideBadge.tap();
     await expect(sideChat).toHaveCount(2);
     await browser.keyboard.press("Escape");
     await expect(sideBadge).toHaveAttribute("aria-label", "Unread side chats (2)");
     for (const title of ["Check the tab order", "Check keyboard navigation"]) {
-      await sideBadge.tap();
-      await preview.getByRole("button", title, { exact: false }).tap();
+      const result = results.getByRole("button", title, { exact: false });
+      await result.tap();
       await expect(sidePane.getByText(title, { exact: true })).toBeVisible();
+      await expect(result).toHaveCount(0);
       await preview.getByRole("button", "Close side chat").tap();
       await browser.keyboard.press("Escape");
       if (title === "Check the tab order") {
@@ -226,10 +236,16 @@ test(
     const baseline = team.getByRole("button", /Baseline/);
     const childUnread = baseline.getByRole("img", "Unread result");
     await expect(childUnread).toBeVisible();
+    const unreadAgent = results.getByRole("button", /Baseline/);
+    await expect(unreadAgent).toBeVisible();
+    await expect(
+      inbox.getByRole("region", "Needs you").getByRole("link", /Review sidebar/),
+    ).toBeVisible();
     await app.screenshot("subagents");
-    await baseline.tap();
+    await unreadAgent.tap();
     await screen.getByRole("button", "Back to subagents").waitFor();
     await sidePane.waitFor();
+    await expect(unreadAgent).toHaveCount(0);
     await app.screenshot("selected-child");
     await screen.getByRole("button", "Back to subagents").tap();
     await baseline.waitFor();
@@ -284,11 +300,13 @@ test(
     await app.screenshot("project-labels");
     await badge.tap();
     await expect(main.getByRole("button", /^Working\s*0/)).toBeVisible();
-    await expect(main.getByRole("button", /^Recently completed\s*1/)).toBeVisible();
+    await expect(main.getByRole("button", /^Unread results\s*1/)).toBeVisible();
+    await expect(main.getByRole("button", /^Recently completed\s*0/)).toBeVisible();
     await expect(main.getByRole("button", /^Older threads\s*0/)).toBeVisible();
     await expect(browser.locator("main article")).toHaveCount(1);
     await browser.keyboard.press("F7");
     await expect(preview).toHaveAttribute("aria-label", "Check refunds");
+    await expect(main.getByRole("button", /^Recently completed\s*1/)).toBeVisible();
     await browser.keyboard.press("Escape");
     await badge.tap();
     await main.getByRole("link", "Review sidebar", { exact: false }).waitFor();
