@@ -227,8 +227,7 @@ function RootRouteBranch() {
   );
   const appShell = (
     <CommandPalette>
-      {/* Control Plane has its own inbox. Leave the user's sidebar preference intact elsewhere. */}
-      <AppSidebarLayout showSidebar={!isWelcome && !/^\/mission-control\/?$/.test(pathname)}>
+      <AppSidebarLayout showSidebar={!isWelcome}>
         <Outlet />
       </AppSidebarLayout>
       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}

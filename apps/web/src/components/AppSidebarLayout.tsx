@@ -438,6 +438,7 @@ export function AppSidebarLayout({
   // The rendered route, not the location: a navigation moves the location one commit before
   // its route renders, and suppressing from there rendered the outgoing thread once more.
   const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
+  const controlPlane = /^\/mission-control\/?$/.test(renderedPathname);
   const panelAnimationsSuppressed = usePanelNavigationSuppression(
     renderedPathname,
     panelAnimationsActive,
@@ -480,7 +481,8 @@ export function AppSidebarLayout({
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         data-window-fullscreen={isWindowFullscreen ? "" : undefined}
-        storageKey="chat_thread_sidebar_open"
+        defaultOpen={!controlPlane}
+        storageKey={controlPlane ? "control_plane_sidebar_open" : "chat_thread_sidebar_open"}
         style={sidebarProviderStyle}
       >
         {showSidebar ? (

@@ -3,13 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import {
-  ArrowLeftIcon,
-  ChevronDownIcon,
-  GitForkIcon,
-  MessageSquareIcon,
-  MessagesSquareIcon,
-} from "lucide-react";
+import { ArrowLeftIcon, ChevronDownIcon, GitForkIcon, MessageSquareIcon } from "lucide-react";
 import { Activity, use, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { isElectron } from "../env";
@@ -39,6 +33,8 @@ import { missionThreadKey, useMissionThreadGroups, type MissionGroups } from "./
 import { missionShortcutAllowed, useMissionNavigation } from "./missionControlNavigation";
 import { Button } from "./ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "./ui/menu";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { Toggle } from "./ui/toggle";
 
 export type MissionPanel = "thread" | "agents" | "sideChats";
 
@@ -173,7 +169,7 @@ export function MissionControlThreadPane({
     const column = main.current?.querySelector<HTMLElement>("[data-chat-column]");
     (column?.hasAttribute("tabindex") ? column : main.current)?.focus({ preventScroll: true });
   };
-  const onPanel = (next?: MissionPanel) => {
+  const onPanel = (next: MissionPanel) => {
     if (surface) useRightPanelStore.getState().close(ref);
     setSelection({ key, panel: next });
     if (wide) focusParent();
@@ -249,68 +245,46 @@ export function MissionControlThreadPane({
       releaseEscape();
     };
   }, [hidden, server, openParent, newChat, onEscape]);
-  const switcher = hasRelated && (
-    <div
-      role="group"
-      aria-label={gt`Threads`}
-      className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-3 py-2"
-    >
-      {!wide && (
-        <Button
-          size="compact"
-          variant={!showRelated ? "outline" : "ghost-muted"}
-          aria-pressed={!showRelated}
-          onClick={() => onPanel("thread")}
-        >
-          {gt`Thread`}
-        </Button>
-      )}
-      {chats.length > 0 && (
-        <Button
-          size="compact"
-          variant={showRelated && !showAgents ? "outline" : "ghost-muted"}
-          data-link-hint-target
-          aria-label={gt`Side chats`}
-          aria-pressed={showRelated && !showAgents}
-          onClick={() => onPanel("sideChats")}
-        >
-          <MessageSquareIcon />
-          {gt`Side chats`}
-          <span className="tabular-nums text-muted-foreground">{chats.length}</span>
-          {!!groups?.unreadSideChats && (
-            <span
-              className="size-1.5 rounded-full bg-info"
-              role="img"
-              aria-label={gt`Unread side chats (${{ count: groups.unreadSideChats }})`}
-            />
-          )}
-        </Button>
-      )}
-      {hasAgents && (
-        <Button
-          size="compact"
-          variant={showRelated && showAgents ? "outline" : "ghost-muted"}
-          data-link-hint-target
-          aria-label={gt`Agents`}
-          aria-pressed={showRelated && showAgents}
-          onClick={() => onPanel("agents")}
-        >
-          <GitForkIcon />
-          {gt`Agents`}
-          {agents.length > 0 && (
-            <span className="tabular-nums text-muted-foreground">{agents.length}</span>
-          )}
-          {agents.some((agent) => agent.unread) && (
-            <span
-              role="img"
-              aria-label={gt`Unread result`}
-              className="size-1.5 rounded-full bg-info"
-            />
-          )}
-        </Button>
-      )}
-    </div>
-  );
+  const panelToggle = (
+    target: "sideChats" | "agents",
+    label: string,
+    count: number,
+    unread: string | undefined,
+  ) => {
+    const selected = showRelated && (target === "agents" ? showAgents : !showAgents);
+    const Icon = target === "agents" ? GitForkIcon : MessageSquareIcon;
+    return (
+      <SharedTooltipTrigger
+        label={label}
+        side="bottom"
+        render={
+          <Toggle
+            size="sm"
+            variant="ghost"
+            data-link-hint-target
+            aria-label={label}
+            pressed={selected}
+            onPressedChange={() => onPanel(selected && !child ? "thread" : target)}
+          >
+            <Icon className="size-4" />
+            <span className="hidden @4xl/control:inline">{label}</span>
+            {count > 0 && (
+              <span className="hidden tabular-nums text-muted-foreground @xl/control:inline">
+                {count}
+              </span>
+            )}
+            {unread && (
+              <span
+                role="img"
+                aria-label={unread}
+                className="absolute end-0.5 top-0.5 size-1.5 rounded-full bg-info @xl/control:static"
+              />
+            )}
+          </Toggle>
+        }
+      />
+    );
+  };
   return (
     <section
       ref={(section) => {
@@ -328,7 +302,7 @@ export function MissionControlThreadPane({
           ref={headerRef}
           data-chat-header
           electron={isElectron}
-          className="border-b"
+          className="border-b @max-xl/control:gap-1"
         >
           <Button
             size="icon-sm"
@@ -349,19 +323,31 @@ export function MissionControlThreadPane({
           </div>
           <div
             data-workspace-titlebar-controls
-            className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
+            className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag] @max-xl/control:gap-0"
           >
-            {wide && hasRelated && (
-              <Button
-                variant="ghost-muted"
-                size="icon-sm"
+            {hasRelated && (
+              <div
+                role="group"
                 aria-label={gt`Threads`}
-                aria-expanded={showRelated}
-                data-link-hint-target
-                onClick={() => onPanel(showRelated ? "thread" : undefined)}
+                className="me-1 flex items-center gap-0.5 border-e pe-1"
               >
-                <MessagesSquareIcon />
-              </Button>
+                {chats.length > 0 &&
+                  panelToggle(
+                    "sideChats",
+                    gt`Side chats`,
+                    chats.length,
+                    groups?.unreadSideChats
+                      ? gt`Unread side chats (${{ count: groups.unreadSideChats }})`
+                      : undefined,
+                  )}
+                {hasAgents &&
+                  panelToggle(
+                    "agents",
+                    gt`Agents`,
+                    agents.length,
+                    agents.some((agent) => agent.unread) ? gt`Unread result` : undefined,
+                  )}
+              </div>
             )}
             {controls}
           </div>
@@ -382,7 +368,6 @@ export function MissionControlThreadPane({
           </Button>
         </div>
       )}
-      {!wide && server && !toolsOpen && switcher}
       <div className="flex min-h-0 flex-1">
         <div
           ref={main}
@@ -397,7 +382,6 @@ export function MissionControlThreadPane({
             inlineWidth={wide ? rowWidth : undefined}
             label={showAgents ? gt`Agents` : gt`Side chats`}
           >
-            {wide && (!child || (chats.length > 0 && hasAgents)) && switcher}
             <Activity mode={child ? "hidden" : "visible"}>
               {showAgents ? (
                 <MissionAgents key={key} threadRef={ref} items={agents} />

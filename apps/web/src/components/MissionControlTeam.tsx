@@ -5,7 +5,7 @@ import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
 import { isDelegatedAppThread, type ScopedThreadRef } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useGT, useMessages } from "gt-react";
-import { MessageSquareIcon, SearchIcon, XIcon } from "lucide-react";
+import { SearchIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -13,6 +13,7 @@ import { cn } from "../lib/utils";
 import { formatElapsedDurationLabel, formatRelativeTimeLabel } from "../timestampFormat";
 import type { Thread } from "../types";
 import { ThreadSubagentsPanel } from "./chat/ThreadSubagentsPanel";
+import { EnvironmentSubagentAvatar } from "./chat/V2LifecycleRow";
 import {
   missionThreadKey,
   useMissionSummaries,
@@ -68,49 +69,31 @@ export function missionTeamAgents(
   return team;
 }
 
-const AVATAR_TONES = [
-  "bg-sky-500/15 text-sky-600 dark:text-sky-300",
-  "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300",
-  "bg-amber-500/15 text-amber-600 dark:text-amber-300",
-  "bg-violet-500/15 text-violet-600 dark:text-violet-300",
-  "bg-pink-500/15 text-pink-600 dark:text-pink-300",
-  "bg-teal-500/15 text-teal-600 dark:text-teal-300",
-];
-const AVATAR_BODIES = [
-  "M7 0h2v2H7zM7 2h1v2H7zM3 4h10v1h1v2h2v5h-2v2H2v-2H0V7h2V5h1zM4 14h2v2H4zM10 14h2v2h-2z",
-  "M2 2h2v2H2zM12 2h2v2h-2zM4 4h8v2h2v3h1V7h1v5h-2v-1h-1v2h-1v2h-2v-2H6v2H4v-2H3v-2H2v1H0V7h1v2h1V6h2z",
-  "M5 2h6v1h2v2h1v2h2v5h-2v-2h-1v3h-1v2h-2v-2H9v2H7v-2H6v2H4v-2H3v-3H2v2H0V7h2V5h1V3h2z",
-  "M1 2h2v1h2v1h6V3h2V2h2v9h-2v2h-2v2H5v-2H3v-2H1z",
-];
+function avatarStatus({ status, completed, thread }: MissionControlItem) {
+  if (status === "failed" || status === "limited") return "failed";
+  if (status === "offline") return "idle";
+  if (status === "ready") {
+    if (thread.latestRun?.status === "failed") return "failed";
+    if (completed) return "completed";
+    return thread.latestRun ? "cancelled" : "idle";
+  }
+  return status === "working" || status === "preparing" ? "running" : "waiting";
+}
 
-export function MissionAvatar({ thread, size = 28 }: { thread: Thread; size?: number }) {
-  let seed = 0;
-  for (const char of missionThreadKey(thread))
-    seed = (Math.imul(seed, 31) + char.charCodeAt(0)) | 0;
-  seed >>>= 0;
-  const shape = seed % AVATAR_BODIES.length;
-  const wide = shape === 3;
+// A child can supply the activity on a parent row. Keep the parent's provider icon.
+export function MissionAvatar({
+  thread,
+  activity,
+}: {
+  thread: Thread;
+  activity: MissionControlItem;
+}) {
   return (
-    <span
-      aria-hidden
-      className={cn(
-        "inline-grid shrink-0 place-items-center rounded-md",
-        AVATAR_TONES[(seed >>> 2) % AVATAR_TONES.length],
-      )}
-      style={{ width: size, height: size }}
-    >
-      <svg viewBox="0 0 16 16" className="size-[83%]" shapeRendering="crispEdges">
-        <path fill="currentColor" d={AVATAR_BODIES[shape]} />
-        <path
-          className="fill-foreground"
-          d={wide ? "M2 6h5v1h2V6h5v5H9v-1H7v1H2z" : "M3 7h1V6h8v1h1v4H3z"}
-        />
-        <path
-          className="fill-background"
-          d={wide ? "M4 7h2v3H4zM10 7h2v3h-2z" : "M5 7h2v3H5zM9 7h2v3H9z"}
-        />
-      </svg>
-    </span>
+    <EnvironmentSubagentAvatar
+      environmentId={thread.environmentId}
+      providerInstanceId={thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId}
+      status={avatarStatus(activity)}
+    />
   );
 }
 
@@ -120,10 +103,10 @@ function describeStatus(
   thread: Thread,
   completed: boolean,
 ) {
-  const muted = { tone: "text-muted-foreground", dot: "bg-muted-foreground" };
-  const info = { tone: "text-info-foreground", dot: "bg-info" };
-  const warning = { tone: "text-warning-foreground", dot: "bg-warning" };
-  const danger = { tone: "text-destructive-foreground", dot: "bg-destructive" };
+  const muted = { tone: "text-muted-foreground" };
+  const info = { tone: "text-info-foreground" };
+  const warning = { tone: "text-warning-foreground" };
+  const danger = { tone: "text-destructive-foreground" };
   switch (status) {
     case "approval":
       return { ...warning, label: gt`Needs approval` };
@@ -147,8 +130,7 @@ function describeStatus(
     case "offline":
       return { ...muted, label: gt`Offline` };
     case "ready":
-      if (completed)
-        return { tone: "text-success-foreground", dot: "bg-success", label: gt`Completed` };
+      if (completed) return { tone: "text-success-foreground", label: gt`Completed` };
       return {
         ...muted,
         label: thread.latestRun ? gt`Stopped` : gt({ context: "agent status" })`Idle`,
@@ -157,17 +139,7 @@ function describeStatus(
 }
 
 function Status({ status }: { status: ReturnType<typeof describeStatus> }) {
-  return (
-    <span
-      className={cn(
-        "flex min-w-0 items-center gap-1.5 text-xs font-medium whitespace-nowrap",
-        status.tone,
-      )}
-    >
-      <span className={cn("size-1.5 shrink-0 rounded-full", status.dot)} />
-      <span className="truncate">{status.label}</span>
-    </span>
-  );
+  return <span className={cn("truncate text-xs font-medium", status.tone)}>{status.label}</span>;
 }
 
 function UnreadDot() {
@@ -221,11 +193,7 @@ export function MissionAgentCard({
       )}
     >
       <span className="flex w-full min-w-0 items-center gap-2">
-        {side ? (
-          <MessageSquareIcon className="h-4 w-7 shrink-0 text-muted-foreground" />
-        ) : (
-          <MissionAvatar thread={thread} size={compact ? 28 : 36} />
-        )}
+        <MissionAvatar thread={thread} activity={item} />
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-1.5">
             <span
@@ -256,7 +224,7 @@ export function MissionAgentCard({
         <span
           className={cn(
             "text-xs wrap-anywhere text-secondary-label",
-            compact ? "line-clamp-1 ps-9" : "line-clamp-2",
+            compact ? "line-clamp-1 ps-8" : "line-clamp-2",
           )}
           dir="auto"
         >
