@@ -13,25 +13,25 @@ import {
   GitForkIcon,
   MessageSquareIcon,
   MessageSquarePlusIcon,
+  PanelRightIcon,
 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { Activity, useEffect, useRef } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { isElectron } from "../env";
-import { shortcutLabelForCommand } from "../keybindings";
+import { cn } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands } from "../shortcuts/dispatcher";
 import { useQuietThreadProjection, useServerConfigs } from "../state/entities";
-import { primaryServerKeybindingsAtom } from "../state/server";
 import { useEnvironmentScope } from "../state/session";
 import { threadFamilies } from "../state/threads";
 import { useThreadPopout } from "../threadPopoutStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import type { Project, Thread } from "../types";
 import ChatView from "./ChatView";
-import { MissionControlTeam, missionTeamAgents } from "./MissionControlTeam";
+import { MissionThreadList, missionTeamAgents } from "./MissionControlTeam";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { useOpenThreadFamily } from "./ThreadRouteView";
@@ -42,24 +42,27 @@ import { missionThreadKey, type MissionGroups } from "./missionControlData";
 import { RecentMainChatsButton } from "./recentThreads/RecentMainChatsButton";
 import { recordThreadVisit } from "./recentThreads/recentThreadVisitsStore";
 import { Button } from "./ui/button";
-import { Kbd } from "./ui/kbd";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "./ui/menu";
 import { toastManager } from "./ui/toast";
+
+export type MissionPanel = "thread" | "agents" | "sideChats";
+
+function sideChatsOf(groups: MissionGroups) {
+  return [...groups.working, ...groups.recent, ...groups.older].filter(
+    ({ thread }) => thread.lineage.sideChat,
+  );
+}
 
 export function MissionSideChats({
   groups,
   onSelect,
-  compact = false,
 }: {
   groups: MissionGroups | undefined;
   onSelect: (thread: Thread) => void;
-  compact?: boolean;
 }) {
   const gt = useGT();
   if (!groups) return null;
-  const chats = [...groups.working, ...groups.recent, ...groups.older].filter(
-    ({ thread }) => thread.lineage.sideChat,
-  );
+  const chats = sideChatsOf(groups);
   if (!chats.length) return null;
   const count = groups.unreadSideChats;
   return (
@@ -75,7 +78,6 @@ export function MissionSideChats({
         }
       >
         <MessageSquareIcon />
-        {!compact && <span className="hidden @3xl/control:inline">{gt`Side chats`}</span>}
         {count > 0 ? (
           <span
             role="img"
@@ -147,8 +149,9 @@ export function MissionControlThreadPane({
   projectLabel,
   child,
   groups,
-  team,
-  onTeam,
+  wide,
+  panel,
+  onPanel,
   onBack,
   onSideChatOpened,
   onSelect,
@@ -159,11 +162,12 @@ export function MissionControlThreadPane({
   projectLabel: string;
   child: Thread | undefined;
   groups: MissionGroups | undefined;
-  team: boolean;
-  onTeam: () => void;
+  wide: boolean;
+  panel: MissionPanel | undefined;
+  onPanel: (view?: MissionPanel) => void;
   onBack: () => void;
   onSideChatOpened: (thread: Thread) => void;
-  onSelect: (child?: Thread) => void;
+  onSelect: (child: Thread) => void;
   onClose: () => void;
 }) {
   const gt = useGT();
@@ -173,16 +177,14 @@ export function MissionControlThreadPane({
     useAtomValue(threadFamilies.familyAtom(parent.environmentId, parent.id)),
   );
   const agents = missionTeamAgents(parent, groups);
-  const showTeam = team && !child && agents.length > 0;
-  const active = child ?? parent;
+  const chats = groups ? sideChatsOf(groups) : [];
+  const hasRelated = chats.length > 0 || agents.length > 0 || !!child;
+  const showAgents = child
+    ? !child.lineage.sideChat
+    : agents.length > 0 && (panel === "agents" || !chats.length);
+  const showRelated = !!child || (hasRelated && (panel ? panel !== "thread" : wide));
   const key = scopedThreadKey(ref);
   const link = useRef<HTMLAnchorElement>(null);
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const context = { rightPanelOpen: true, missionControlPreview: true };
-  const shortcut = shortcutLabelForCommand(keybindings, "missionControl.openMainThread", {
-    context,
-  });
-  const sideShortcut = shortcutLabelForCommand(keybindings, "rightPanel.new", { context });
   const canOperate = useEnvironmentScope(parent.environmentId, AuthOrchestrationOperateScope);
   const config = useServerConfigs().get(parent.environmentId);
   const projection = useQuietThreadProjection(ref)?.projection;
@@ -197,7 +199,7 @@ export function MissionControlThreadPane({
       delegatedFrom: parent.delegatedFrom ?? undefined,
     }) &&
     !orchestrationV2WorktreePending(parent.worktreePath, projection?.runs ?? []);
-  // The parent chat is not mounted while reading a child. New side chats are always siblings.
+  // The parent can be offscreen on narrow displays. New side chats are always siblings.
   const sideChat = useSideChat({
     threadRef: canFork ? ref : null,
     onOpened: onSideChatOpened,
@@ -234,7 +236,7 @@ export function MissionControlThreadPane({
         },
         {
           capture: true,
-          context: () => context,
+          context: () => ({ rightPanelOpen: true, missionControlPreview: true }),
           when: (event) =>
             !isCommandPaletteOpen() &&
             event.target instanceof Element &&
@@ -243,17 +245,72 @@ export function MissionControlThreadPane({
             ),
         },
       ),
-    [canFork, context, openSideChat],
+    [canFork, openSideChat],
   );
-  const title = showTeam
-    ? gt`Agents`
-    : child && !child.lineage.sideChat
-      ? formatSubagentDisplayTitle(child.title)
-      : active.title;
+  const switcher = hasRelated && (
+    <div
+      role="group"
+      aria-label={gt`Threads`}
+      className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-3 py-2"
+    >
+      {!wide && (
+        <Button
+          size="compact"
+          variant={!showRelated ? "outline" : "ghost-muted"}
+          aria-pressed={!showRelated}
+          onClick={() => onPanel("thread")}
+        >
+          {gt`Thread`}
+        </Button>
+      )}
+      {chats.length > 0 && (
+        <Button
+          size="compact"
+          variant={showRelated && !showAgents ? "outline" : "ghost-muted"}
+          data-link-hint-target
+          aria-label={gt`Side chats`}
+          aria-pressed={showRelated && !showAgents}
+          onClick={() => onPanel("sideChats")}
+        >
+          <MessageSquareIcon />
+          {gt`Side chats`}
+          <span className="tabular-nums text-muted-foreground">{chats.length}</span>
+          {!!groups?.unreadSideChats && (
+            <span
+              className="size-1.5 rounded-full bg-info"
+              role="img"
+              aria-label={gt`Unread side chats (${{ count: groups.unreadSideChats }})`}
+            />
+          )}
+        </Button>
+      )}
+      {agents.length > 0 && (
+        <Button
+          size="compact"
+          variant={showRelated && showAgents ? "outline" : "ghost-muted"}
+          data-link-hint-target
+          aria-label={gt`Agents`}
+          aria-pressed={showRelated && showAgents}
+          onClick={() => onPanel("agents")}
+        >
+          <GitForkIcon />
+          {gt`Agents`}
+          <span className="tabular-nums text-muted-foreground">{agents.length}</span>
+          {agents.some((agent) => agent.unread) && (
+            <span
+              role="img"
+              aria-label={gt`Unread result`}
+              className="size-1.5 rounded-full bg-info"
+            />
+          )}
+        </Button>
+      )}
+    </div>
+  );
   return (
     <section
       data-control-plane-preview={key}
-      aria-label={title}
+      aria-label={parent.title}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <WorkspacePageHeader
@@ -278,53 +335,14 @@ export function MissionControlThreadPane({
             {parent.branch && <span className="truncate font-mono">· {parent.branch}</span>}
             <span aria-hidden>/</span>
           </div>
-          {(child || showTeam) && (
-            <button
-              type="button"
-              data-link-hint-target
-              onClick={onBack}
-              aria-label={
-                child?.lineage.sideChat
-                  ? gt`Close side chat`
-                  : child && team
-                    ? gt`Back to subagents`
-                    : parent.title
-              }
-              className="flex max-w-[40%] shrink-0 cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground [-webkit-app-region:no-drag]"
-            >
-              {child?.lineage.sideChat ? (
-                <MessageSquareIcon className="size-3.5 shrink-0" />
-              ) : (
-                <GitForkIcon className="size-3.5 shrink-0" />
-              )}
-              <span className="hidden truncate @xl/control:inline" dir="auto">
-                {child && team ? gt`Agents` : parent.title}
-              </span>
-              <span aria-hidden>/</span>
-            </button>
-          )}
           <h1 className="truncate text-sm font-medium" dir="auto">
-            {title}
+            {parent.title}
           </h1>
         </div>
         <div
           data-workspace-titlebar-controls
           className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
         >
-          {agents.length > 0 && !team && (
-            <Button
-              size="compact"
-              variant="ghost-muted"
-              data-link-hint-target
-              aria-label={gt`Agents`}
-              onClick={onTeam}
-            >
-              <GitForkIcon />
-              <span className="hidden @xl/control:inline">{gt`Agents`}</span>
-              {agents.length}
-            </Button>
-          )}
-          <MissionSideChats groups={groups} onSelect={onSelect} />
           {canFork && (
             <Button
               size="compact"
@@ -335,11 +353,6 @@ export function MissionControlThreadPane({
             >
               <MessageSquarePlusIcon />
               <span className="hidden @4xl/control:inline">{gt`New side chat`}</span>
-              {sideShortcut && (
-                <Kbd className="hidden @4xl/control:inline-flex" aria-hidden>
-                  {sideShortcut}
-                </Kbd>
-              )}
             </Button>
           )}
           <Button
@@ -355,15 +368,22 @@ export function MissionControlThreadPane({
             }
           >
             <ArrowUpRightIcon />
-            {shortcut && (
-              <Kbd className="hidden @2xl/control:inline-flex" aria-hidden>
-                {shortcut}
-              </Kbd>
-            )}
           </Button>
           <div className="hidden @3xl/control:block">
             <RecentMainChatsButton />
           </div>
+          {wide && hasRelated && (
+            <Button
+              variant="ghost-muted"
+              size="icon-sm"
+              aria-label={gt`Toggle right panel`}
+              aria-expanded={showRelated}
+              data-link-hint-target
+              onClick={() => onPanel(showRelated ? "thread" : undefined)}
+            >
+              <PanelRightIcon />
+            </Button>
+          )}
         </div>
       </WorkspacePageHeader>
       {family === "failed" && (
@@ -381,13 +401,70 @@ export function MissionControlThreadPane({
           </Button>
         </div>
       )}
-      {showTeam ? (
-        <div className="min-h-0 flex-1 overflow-auto p-4">
-          <MissionControlTeam parent={parent} agents={agents} onSelect={onSelect} />
-        </div>
-      ) : (
-        <Conversation thread={active} onSideChatOpened={child ? undefined : onSideChatOpened} />
-      )}
+      {!wide && switcher}
+      <div className="flex min-h-0 flex-1">
+        {(wide || !showRelated) && (
+          <Conversation thread={parent} onSideChatOpened={onSideChatOpened} />
+        )}
+        {showRelated && groups && (
+          <aside
+            data-mission-related=""
+            aria-label={showAgents ? gt`Agents` : gt`Side chats`}
+            className={cn(
+              "flex min-h-0 min-w-0 flex-col",
+              wide ? "shrink-0 border-s" : "flex-1",
+              wide && (child ? "w-[45%]" : "w-[clamp(21rem,34%,32rem)]"),
+            )}
+          >
+            {wide && (!child || (chats.length > 0 && agents.length > 0)) && switcher}
+            <Activity mode={child ? "hidden" : "visible"}>
+              <MissionThreadList
+                key={showAgents ? "agents" : "sideChats"}
+                items={showAgents ? agents : chats}
+                groups={groups}
+                label={showAgents ? gt`Delegated tasks` : gt`Side chats`}
+                onSelect={onSelect}
+              />
+            </Activity>
+            {child && (
+              <>
+                <div className="flex shrink-0 items-center gap-2 border-b px-2 py-1.5">
+                  <Button
+                    size="icon-sm"
+                    variant="ghost-muted"
+                    data-link-hint-target
+                    onClick={onBack}
+                    aria-label={
+                      child.lineage.sideChat ? gt`Close side chat` : gt`Back to subagents`
+                    }
+                  >
+                    <ArrowLeftIcon />
+                  </Button>
+                  <h2 dir="auto" className="min-w-0 flex-1 truncate text-sm font-medium">
+                    {child.lineage.sideChat ? child.title : formatSubagentDisplayTitle(child.title)}
+                  </h2>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost-muted"
+                    aria-label={gt`Open thread`}
+                    render={
+                      <Link
+                        to="/$environmentId/$threadId"
+                        params={buildThreadRouteParams(
+                          scopeThreadRef(child.environmentId, child.id),
+                        )}
+                      />
+                    }
+                  >
+                    <ArrowUpRightIcon />
+                  </Button>
+                </div>
+                <Conversation thread={child} />
+              </>
+            )}
+          </aside>
+        )}
+      </div>
     </section>
   );
 }
