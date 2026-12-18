@@ -1,7 +1,8 @@
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
-import { isDelegatedAppThread } from "@t3tools/contracts";
+import { isDelegatedAppThread, type ScopedThreadRef } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useGT, useMessages } from "gt-react";
 import { MessageSquareIcon, SearchIcon, XIcon } from "lucide-react";
@@ -11,6 +12,7 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { cn } from "../lib/utils";
 import { formatElapsedDurationLabel, formatRelativeTimeLabel } from "../timestampFormat";
 import type { Thread } from "../types";
+import { ThreadSubagentsPanel } from "./chat/ThreadSubagentsPanel";
 import {
   missionThreadKey,
   useMissionSummaries,
@@ -271,6 +273,84 @@ export function MissionAgentCard({
   );
 }
 
+function ThreadSearch({
+  count,
+  query,
+  setQuery,
+}: {
+  count: number;
+  query: string;
+  setQuery: (value: string) => void;
+}) {
+  const gt = useGT();
+  if (count <= 6 && !query) return null;
+  return (
+    <div className="px-3 pt-3">
+      <InputGroup>
+        <InputGroupAddon>
+          <SearchIcon />
+        </InputGroupAddon>
+        <Input
+          type="search"
+          size="compact"
+          unstyled
+          aria-label={gt`Search`}
+          placeholder={gt`Search`}
+          value={query}
+          onValueChange={setQuery}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (query) setQuery("");
+              else event.currentTarget.blur();
+            }
+          }}
+        />
+        {query && (
+          <InputGroupAddon align="inline-end">
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={gt`Clear search`}
+              onClick={() => setQuery("")}
+            >
+              <XIcon />
+            </Button>
+          </InputGroupAddon>
+        )}
+      </InputGroup>
+    </div>
+  );
+}
+
+export function MissionAgents({
+  items,
+  threadRef,
+}: {
+  items: readonly MissionControlItem[];
+  threadRef: ScopedThreadRef;
+}) {
+  const gt = useGT();
+  const [query, setQuery] = useState("");
+  const unread = new Set(
+    items.filter((item) => item.unread).map((item) => missionThreadKey(item.thread)),
+  );
+  const dot = <UnreadDot />;
+  return (
+    <section aria-label={gt`Delegated tasks`} className="flex min-h-0 flex-1 flex-col">
+      <ThreadSearch count={items.length} query={query} setQuery={setQuery} />
+      <ThreadSubagentsPanel
+        threadRef={threadRef}
+        picker={{
+          search: query.trim().toLocaleLowerCase(),
+          badge: (ref) => (unread.has(threadKey(ref)) ? dot : null),
+        }}
+      />
+    </section>
+  );
+}
+
 export function MissionThreadList({
   items,
   groups,
@@ -309,44 +389,7 @@ export function MissionThreadList({
     .filter((section) => section.rows.length);
   return (
     <section aria-label={label} className="flex min-h-0 flex-1 flex-col">
-      {(items.length > 6 || query) && (
-        <div className="px-3 pt-3">
-          <InputGroup>
-            <InputGroupAddon>
-              <SearchIcon />
-            </InputGroupAddon>
-            <Input
-              type="search"
-              size="compact"
-              unstyled
-              aria-label={gt`Search`}
-              placeholder={gt`Search`}
-              value={query}
-              onValueChange={setQuery}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  if (query) setQuery("");
-                  else event.currentTarget.blur();
-                }
-              }}
-            />
-            {query && (
-              <InputGroupAddon align="inline-end">
-                <Button
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={gt`Clear search`}
-                  onClick={() => setQuery("")}
-                >
-                  <XIcon />
-                </Button>
-              </InputGroupAddon>
-            )}
-          </InputGroup>
-        </div>
-      )}
+      <ThreadSearch count={items.length} query={query} setQuery={setQuery} />
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-2 pb-3">
         {sections.length === 0 && (
           <p className="p-3 text-sm text-muted-foreground">{gt`No results found.`}</p>

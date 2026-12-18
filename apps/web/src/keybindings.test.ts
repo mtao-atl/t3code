@@ -279,6 +279,25 @@ describe("split/new/close terminal shortcuts", () => {
 });
 
 describe("thread navigation helpers", () => {
+  it("reserves Escape for Control Plane navigation and keeps a custom stop shortcut", () => {
+    const options = { platform: "MacIntel", context: { missionControlPreview: true } };
+    const escape = event({ key: "Escape" });
+    assert.isNull(resolveShortcutCommand(escape, DEFAULT_RESOLVED_KEYBINDINGS, options));
+    assert.isNull(shortcutLabelForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "thread.stop", options));
+    assert.equal(
+      resolveShortcutCommand(escape, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "MacIntel" }),
+      "thread.stop",
+    );
+    const custom = [
+      ...DEFAULT_RESOLVED_KEYBINDINGS,
+      { command: "thread.stop" as const, shortcut: modShortcut("escape") },
+    ];
+    assert.equal(
+      resolveShortcutCommand(event({ key: "Escape", metaKey: true }), custom, options),
+      "thread.stop",
+    );
+  });
+
   it("keeps default thread jumps off the web so the browser can switch tabs", () => {
     const input = event({ key: "1", metaKey: true });
     assert.isNull(

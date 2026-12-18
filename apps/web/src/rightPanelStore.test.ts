@@ -42,6 +42,29 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("opens the launcher or last tool after visiting the thread's agents", () => {
+    const store = useRightPanelStore.getState();
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.open(refA, "subagents");
+    store.toggleVisibility(refA);
+    expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: null });
+    store.openFile(refA, "src/main.ts");
+    store.openThread(refA, refB.threadId);
+    store.close(refA);
+    store.toggleVisibility(refA);
+    expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "file:src/main.ts" });
+    store.openLinkedThread(refA, {
+      viaEnvironmentId: refA.environmentId,
+      environmentId: EnvironmentId.make("remote"),
+      threadId: refB.threadId,
+      label: "Remote",
+      title: "Agent",
+    });
+    store.toggleVisibility(refA);
+    expect(panel()).toMatchObject({ isOpen: true, activeSurfaceId: "file:src/main.ts" });
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);

@@ -552,7 +552,7 @@ it("Enter on an empty prompt resumes an interrupted thread", async () => {
   );
 });
 
-it("Escape leaves Insert mode before a second Escape shows Stop as Stopping", async () => {
+it("Escape returns to Control Plane without interrupting, and Stop still interrupts the run", async () => {
   const history = threadWithHistory("stopping", 1);
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };
@@ -578,7 +578,13 @@ it("Escape leaves Insert mode before a second Escape shows Stop as Stopping", as
     expect.objectContaining({ type: expect.stringMatching(/^(thread\.stop|run\.interrupt)$/) }),
   );
   await userEvent.keyboard("{Escape}");
-
+  await expect.element(page.getByRole("heading", { name: "Control Plane" })).toBeVisible();
+  expect(router.state.location.pathname).toBe("/mission-control");
+  expect(dispatchedCommands()).not.toContainEqual(
+    expect.objectContaining({ type: expect.stringMatching(/^(thread\.stop|run\.interrupt)$/) }),
+  );
+  await router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` });
+  await page.getByRole("button", { name: "Stop generation" }).click();
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({ type: expect.stringMatching(/^(thread\.stop|run\.interrupt)$/) }),
@@ -630,15 +636,18 @@ it("/side sends the draft's attachments and context, and keeps them when it does
     await userEvent.keyboard("{Enter}");
     await expect.element(image).not.toBeInTheDocument();
   };
-  // The tab opens once the start finished; until then `/side` refuses another side chat.
-  const sideChatTabs = page.getByRole("button", { name: "Side chat", exact: true });
-  const sentMessage = async (fields: Record<string, unknown>, openTabs: number) => {
+  // Wait for the pane for this specific fork before sending the next prompt.
+  const sentMessage = async (fields: Record<string, unknown>, forkCount: number) => {
     await vi.waitFor(() =>
       expect(dispatchedCommands()).toContainEqual(
         expect.objectContaining({ type: "message.dispatch", ...fields }),
       ),
     );
-    await expect.element(sideChatTabs).toHaveLength(openTabs);
+    const forks = dispatchedCommands().filter((command) => command.type === "thread.fork");
+    expect(forks).toHaveLength(forkCount);
+    await expect
+      .element(page.getByTestId("side-thread-pane"))
+      .toHaveAttribute("data-side-chat-pane", forks[forkCount - 1]!.targetThreadId);
   };
 
   await sendImageToSideChat();

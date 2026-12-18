@@ -100,8 +100,17 @@ const HOVER_HIDE_CLASS =
 const TRIGGER_CLASS =
   "flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
 
+interface ThreadSubagentsPanelProps {
+  readonly threadRef: ScopedThreadRef;
+  readonly picker?: {
+    readonly search: string;
+    readonly badge: (ref: ScopedThreadRef) => ReactNode;
+  };
+}
+
 interface PanelCtxValue {
   readonly threadRef: ScopedThreadRef;
+  readonly picker: ThreadSubagentsPanelProps["picker"];
   readonly currentThread: Pick<
     OrchestrationV2ThreadShell,
     "projectId" | "worktreePath" | "branch"
@@ -390,11 +399,14 @@ function RemoteSubagentRow(props: {
         }
         title={title}
         titleBadge={
-          <span className="shrink-0 text-2xs text-muted-foreground">
-            <T>
-              on <Var>{remoteChild.label}</Var>
-            </T>
-          </span>
+          <>
+            {ctx.picker?.badge(childRef)}
+            <span className="shrink-0 text-2xs text-muted-foreground">
+              <T>
+                on <Var>{remoteChild.label}</Var>
+              </T>
+            </span>
+          </>
         }
         trailing={
           <SubagentRowTrailing
@@ -521,10 +533,13 @@ function SubagentRowItem(props: {
       : (childThreadId ?? subagent?.id ?? row.key);
   const openTrigger = (id: ThreadId | null) =>
     id !== null ? trigger((intent) => ctx.openSideThread(id, intent)) : null;
-  const openDot = (id: ThreadId | null) =>
-    id !== null && ctx.openSurfaceIds.has(`thread:${id}`) ? (
+  const threadBadge = (id: ThreadId | null) => {
+    if (id === null) return null;
+    if (ctx.picker) return ctx.picker.badge(scopeThreadRef(ctx.threadRef.environmentId, id));
+    return ctx.openSurfaceIds.has(`thread:${id}`) ? (
       <span className="size-1.5 shrink-0 rounded-full bg-primary/70" />
     ) : null;
+  };
 
   const renderWorkflowMembers = (members: ReadonlyArray<RuntimeSubagent>) => (
     <ul className="m-0 list-none p-0">
@@ -555,7 +570,7 @@ function SubagentRowItem(props: {
                   ) : null
                 }
                 title={member.title}
-                titleBadge={openDot(memberThreadId)}
+                titleBadge={threadBadge(memberThreadId)}
                 trailing={
                   <span className={memberFailed ? "text-destructive" : "text-muted-foreground"}>
                     {member.cached ? (
@@ -647,7 +662,7 @@ function SubagentRowItem(props: {
         title={title}
         titleBadge={
           <>
-            {openDot(childThreadId)}
+            {threadBadge(childThreadId)}
             {row.childCount > 0 ? (
               <span className="inline-flex shrink-0 items-center gap-0.5 text-2xs text-muted-foreground">
                 <GitForkIcon aria-hidden className="size-3" />
@@ -822,18 +837,19 @@ function SubagentRowItem(props: {
   );
 }
 
-export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+export function ThreadSubagentsPanel(props: ThreadSubagentsPanelProps) {
+  const { threadRef } = props;
   const configs = useServerConfigs();
   if (configs.get(threadRef.environmentId) === undefined) return null;
   return (
     <EnabledThreadSubagentsPanel
       key={`${threadRef.environmentId}:${threadRef.threadId}`}
-      threadRef={threadRef}
+      {...props}
     />
   );
 }
 
-function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+function EnabledThreadSubagentsPanel({ threadRef, picker }: ThreadSubagentsPanelProps) {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
@@ -871,6 +887,21 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     childShellsComplete: familyReadState === "settled",
     resolve: m,
   });
+  const search = picker?.search;
+  const rows = search
+    ? overview.rows.filter(({ childShell, subagent, workflowGroup }) =>
+        [
+          childShell?.title,
+          childShell?.modelSelection.model,
+          childShell?.latestVisibleMessage?.text,
+          subagent?.title,
+          subagent?.model,
+          subagent && subagentDetailPreview(subagent),
+          workflowGroup?.workflow.workflowName,
+          ...(subagent?.workflow?.agents ?? []).map((agent) => agent.label),
+        ].some((text) => text?.toLocaleLowerCase().includes(search)),
+      )
+    : overview.rows;
 
   const projectsById = new Map<string, ReturnType<typeof useProjects>[number]>();
   for (const project of allProjects) {
@@ -951,6 +982,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
       <PanelCtx
         value={{
           threadRef,
+          picker,
           currentThread,
           currentProject:
             currentThread?.projectId !== undefined
@@ -976,7 +1008,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                   params: buildThreadRouteParams(ref),
                 }),
             });
-            if (target === "panel") focusOpenedPanelThread(threadRef, targetThreadId);
+            if (!picker && target === "panel") focusOpenedPanelThread(threadRef, targetThreadId);
           },
           openInMain,
           stopTarget: (stopKey, target) => void stopTarget(stopKey, target),
@@ -986,10 +1018,13 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           <ScrollArea scrollFade className="min-h-0 flex-1">
             <div className="flex flex-col p-1.5">
               <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
-                {overview.rows.map((row) => (
+                {rows.map((row) => (
                   <SubagentRowItem key={row.key} row={row} />
                 ))}
               </ul>
+              {rows.length === 0 && (
+                <p className="p-3 text-sm text-muted-foreground">{gt`No results found.`}</p>
+              )}
               {familyReadState === "failed" ? (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
                   <span className="min-w-0 truncate">

@@ -211,7 +211,7 @@ import {
 } from "../session-logic";
 import { type LegendListRef } from "@legendapp/list/react";
 import { useWorkspaceRevision } from "../hooks/useWorkspaceRevision";
-import { DEFAULT_INTERACTION_MODE, type ChatMessage, type Thread } from "../types";
+import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useTheme } from "../hooks/useTheme";
@@ -222,6 +222,7 @@ import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider"
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
+  isThreadPaneSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   withoutConversationSurfaces,
@@ -380,6 +381,7 @@ import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
+import { MissionControlThreadPane } from "./MissionControlThreadPane";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -519,9 +521,7 @@ type ChatViewProps =
       onDiffPanelOpen?: () => void;
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
-      /** The host owns the workspace UI. Control Plane has no terminal or diff panel. */
-      embedded?: SideChatParentPanel | "mission-control";
-      onPreviewSideChatOpened?: ((sideChat: Thread) => void) | undefined;
+      embedded?: SideChatParentPanel;
       routeKind: "server";
       draftId?: never;
     }
@@ -613,12 +613,9 @@ export default function ChatView(props: ChatViewProps) {
     onDiffPanelOpen,
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
-    embedded: host,
+    embedded: parentPanel,
   } = props;
-  const embedded = host !== undefined;
-  const onPreviewSideChatOpened =
-    props.routeKind === "server" ? props.onPreviewSideChatOpened : undefined;
-  const parentPanel = host === "mission-control" ? undefined : host;
+  const embedded = parentPanel !== undefined;
   const view = useOwnerWindow();
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.
@@ -1386,7 +1383,14 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelSurface?.kind === "preview" && browserAvailable;
-  const rightPanelOpen = rightPanelState.isOpen;
+  const threadWorkspace = !embedded && !poppedOut;
+  const relatedSurface =
+    threadWorkspace &&
+    isServerThread &&
+    activeRightPanelSurface &&
+    isThreadPaneSurface(activeRightPanelSurface);
+  const rightPanelOpen = rightPanelState.isOpen && !relatedSurface;
+  const showThreadHeader = threadWorkspace && isServerThread && !rightPanelOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   // `usePanelPresence` keeps the last open value and compares it by identity, so it takes the
@@ -1407,7 +1411,10 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelPresence.value !== null && poppedOut
       ? withoutConversationSurfaces(rightPanelPresence.value)
       : rightPanelPresence.value;
-  const renderedRightPanelSurfaces = renderedRightPanelState?.surfaces ?? [];
+  const renderedRightPanelSurfaces =
+    threadWorkspace && isServerThread
+      ? (renderedRightPanelState?.surfaces ?? []).filter((surface) => !isThreadPaneSurface(surface))
+      : (renderedRightPanelState?.surfaces ?? []);
   const renderedRightPanelSurface =
     renderedRightPanelSurfaces.find(
       (surface) => surface.id === renderedRightPanelState?.activeSurfaceId,
@@ -2679,15 +2686,12 @@ export default function ChatView(props: ChatViewProps) {
   // A delegated task is a remote thread's subagent.
   const isSubagentThread =
     activeThread?.lineage.relationshipToParent === "subagent" || delegatedFrom !== null;
-  const previewChild =
-    host === "mission-control" &&
-    serverThread !== null &&
-    (serverThread.lineage.sideChat === true || isSubagentThread);
+  const childThread = embedded && serverThread !== null;
   const focusThreadOnOpen = useStableCallback(() => {
     if (isCoarsePointer) return;
     if (!vimium) return focusComposerStable();
     // Keep Normal mode and direct Insert to the opened child rather than the parent.
-    if (previewChild) {
+    if (childThread) {
       workspaceLayoutElement
         ?.querySelector<HTMLElement>("[data-vimium]")
         ?.focus({ preventScroll: true });
@@ -2696,7 +2700,7 @@ export default function ChatView(props: ChatViewProps) {
   useFocusComposerOnThreadOpen(
     activeThreadRef,
     workspaceLayoutElement,
-    !embedded || (previewChild && (vimium || !serverThread.latestRun)),
+    !embedded || (childThread && (vimium || !serverThread.latestRun)),
     terminalUiState.terminalOpen,
     focusThreadOnOpen,
   );
@@ -3330,6 +3334,7 @@ export default function ChatView(props: ChatViewProps) {
       terminalOpen: Boolean(terminalUiState.terminalOpen),
       previewFocus: isPreviewFocused(ownerDocument),
       previewOpen: previewPanelOpen,
+      missionControlPreview: threadWorkspace && isServerThread,
       rightPanelOpen,
       editableFocus: isEditableFocused(eventTarget),
       modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
@@ -3492,7 +3497,7 @@ export default function ChatView(props: ChatViewProps) {
   usePasteToFocusComposer(embedded ? null : activeThreadId, composerRef);
   // Side chats do not nest or start from subagents, and older servers would fork a listed thread.
   const sideChatsOffered =
-    (!embedded || onPreviewSideChatOpened !== undefined) &&
+    !embedded &&
     // A pop-out shows one conversation.
     !poppedOut &&
     canOperateThread &&
@@ -3501,7 +3506,6 @@ export default function ChatView(props: ChatViewProps) {
     serverConfig?.environment.capabilities.sideChats === true;
   const sideChat = useSideChat({
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
-    onOpened: onPreviewSideChatOpened,
     readSettings: () => ({
       runtimeMode,
       modelSelection: composerRef.current?.getSendContext().selectedModelSelection,
@@ -4158,6 +4162,30 @@ export default function ChatView(props: ChatViewProps) {
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
 
+  const chatHeader = (
+    <ChatHeader
+      inlineControls={showThreadHeader}
+      activeThreadEnvironmentId={activeThread.environmentId}
+      activeThreadId={activeThread.id}
+      isServerThread={isServerThread}
+      activeThreadTitle={activeThread.title}
+      activeThreadLinkOrigin={
+        activeThreadShell?.linkOrigin == null
+          ? null
+          : (delegatedFromEnvironment?.label ?? activeThreadShell.linkOrigin.label)
+      }
+      activeProject={activeProject ?? null}
+      parentThreadLink={headerParentThreadLink}
+      onOpenThread={onOpenRelatedThreadStable}
+      rightPanelOpen={inlineRightPanelOwnsTitleBar}
+      // A pop-out is pinned to its thread, so its project is a label there.
+      {...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}
+      {...(activeDraftLogicalProjectKey
+        ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
+        : {})}
+      {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+    />
+  );
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
@@ -4166,7 +4194,7 @@ export default function ChatView(props: ChatViewProps) {
       {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
       )}
-      {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
+      {rightPanelControlsAtRoot && !embedded && !showThreadHeader ? panelLayoutControls : null}
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
@@ -4179,13 +4207,14 @@ export default function ChatView(props: ChatViewProps) {
         tabIndex={vimium ? -1 : undefined}
         style={
           {
-            "--chat-header-height": embedded ? "0px" : "var(--workspace-topbar-height)",
+            "--chat-header-height":
+              embedded || showThreadHeader ? "0px" : "var(--workspace-topbar-height)",
           } as CSSProperties
         }
         inert={rightPanelMaximized}
         onMouseUp={preventMiddleClickPasteOutsideEditable}
       >
-        {embedded ? null : (
+        {embedded || showThreadHeader ? null : (
           <header
             ref={threadPanelPopoverAnchorRef}
             data-chat-header
@@ -4210,27 +4239,7 @@ export default function ChatView(props: ChatViewProps) {
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
-            <ChatHeader
-              activeThreadEnvironmentId={activeThread.environmentId}
-              activeThreadId={activeThread.id}
-              isServerThread={isServerThread}
-              activeThreadTitle={activeThread.title}
-              activeThreadLinkOrigin={
-                activeThreadShell?.linkOrigin == null
-                  ? null
-                  : (delegatedFromEnvironment?.label ?? activeThreadShell.linkOrigin.label)
-              }
-              activeProject={activeProject ?? null}
-              parentThreadLink={headerParentThreadLink}
-              onOpenThread={onOpenRelatedThreadStable}
-              rightPanelOpen={inlineRightPanelOwnsTitleBar}
-              // A pop-out is pinned to its thread, so its project is a label there.
-              {...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}
-              {...(activeDraftLogicalProjectKey
-                ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
-                : {})}
-              {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
-            />
+            {chatHeader}
           </header>
         )}
 
@@ -4303,7 +4312,7 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onAskAssistantTextInSideChat: askInSideChatStable }
                     : {})}
                   onReplyToResponse={replyToResponseStable}
-                  {...(host !== "mission-control" && activeProject && !runsOutsideHostCheckout
+                  {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
                   isWorking={isWorking}
@@ -4363,9 +4372,7 @@ export default function ChatView(props: ChatViewProps) {
                   routeThreadKey={displayedTimelineKey}
                   displayThreadKey={displayedTimelineKey}
                   announceTurnStatus={!isProviderSubagent}
-                  {...(host === "mission-control"
-                    ? {}
-                    : { onOpenToolDiff: parentPanel?.openToolDiff ?? onOpenToolDiffStable })}
+                  onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
                   // A fork would promote the side chat.
                   {...(embedded ? {} : { onForkFromRun: onForkFromRunStable })}
                   onOpenThread={onOpenRelatedThreadStable}
@@ -4888,7 +4895,7 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
       </div>
 
-      {rightPanelPresent && activeThreadRef && !embedded ? (
+      {rightPanelPresent && activeThreadRef && !embedded && !relatedSurface ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}
           threadRef={activeThreadRef}
@@ -4996,7 +5003,27 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      {threadWorkspace ? (
+        <MissionControlThreadPane
+          parent={activeThread}
+          parentPanel={sideChatParentPanel}
+          server={isServerThread}
+          surface={activeRightPanelSurface}
+          toolsOpen={rightPanelOpen}
+          onCloseTools={closePreviewPanelStable}
+          subagentsAvailable={subagentsSurfaceAvailable}
+          onNewSideChat={
+            sideChat.available && !sideChatDisabledReason ? openSideChatStable : undefined
+          }
+          header={showThreadHeader ? chatHeader : null}
+          headerRef={threadPanelPopoverAnchorRef}
+          controls={panelToggleControls}
+        >
+          {content}
+        </MissionControlThreadPane>
+      ) : (
+        content
+      )}
     </FileMetadataThreadProvider>
   );
 }
