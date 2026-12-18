@@ -202,6 +202,9 @@ export function installLinkHints(view: Window) {
         } else if (target.matches("textarea")) {
           target.focus({ preventScroll: true });
         } else {
+          // A synthetic click leaves focus in the outgoing conversation. Its removal can
+          // otherwise move focus into the next draft's editor and enter Insert mode.
+          if (target.matches("[data-sidebar-row]")) target.focus({ preventScroll: true });
           target.click();
         }
         return;

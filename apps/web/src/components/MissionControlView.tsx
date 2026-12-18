@@ -2,19 +2,18 @@ import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import {
+  ArrowLeftIcon,
   ArrowUpIcon,
   ChartNoAxesGanttIcon,
   ChevronDownIcon,
   GitForkIcon,
   InboxIcon,
   LayoutGridIcon,
-  MessageSquareIcon,
   PlusIcon,
   ReplyIcon,
   XIcon,
@@ -38,8 +37,8 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatElapsedDurationLabel, formatRelativeTimeLabel } from "../timestampFormat";
 import type { Project, Thread } from "../types";
-import { MissionAvatar, missionTeamAgents } from "./MissionControlTeam";
-import { MissionControlThreadPane } from "./MissionControlThreadPane";
+import { MissionAgentCard, MissionAvatar, missionTeamAgents } from "./MissionControlTeam";
+import { MissionControlThreadPane, MissionSideChats } from "./MissionControlThreadPane";
 import { MissionControlTimeline } from "./MissionControlTimeline";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { resolveThreadStatusPill, useThreadJumpHintsVisible } from "./Sidebar.logic";
@@ -59,6 +58,7 @@ import {
 } from "./missionControlData";
 import { RecentMainChatsButton } from "./recentThreads/RecentMainChatsButton";
 import { isRecentThreadSwitcherOpen } from "./recentThreads/recentThreadVisitsStore";
+import { useNavigateToMainApp } from "./sidebar/mainAppLocation";
 import { Button } from "./ui/button";
 import { InputGroup, InputGroupAddon } from "./ui/input-group";
 import { Kbd } from "./ui/kbd";
@@ -287,7 +287,7 @@ function NewThread({
   const canStart = useCanStartMissionThread(project);
   const { startThread } = useMissionControlActions();
   return (
-    <div className="rounded-xl border bg-card p-4">
+    <div className="border-b pb-4">
       <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
         {gt`New chat`}
         <div className="min-w-0 max-w-full">
@@ -317,8 +317,8 @@ function NewThread({
   );
 }
 
-type Selection = { parent: string; child: string | undefined };
-type OpenThread = (thread: Thread, child?: Thread) => void;
+type Selection = { parent: string; child?: string | undefined; team?: boolean };
+type OpenThread = (thread: Thread, child?: Thread, team?: boolean) => void;
 
 function needsInput(item: MissionControlItem) {
   return ["approval", "input", "action", "request", "failed", "limited"].includes(item.status);
@@ -333,7 +333,8 @@ function ThreadRow({
   onFilter,
   family,
   onOpen,
-  selection,
+  working,
+  agents,
 }: {
   item: MissionControlItem;
   jumpLabel: string | undefined;
@@ -343,25 +344,18 @@ function ThreadRow({
   onFilter: (key: string | null) => void;
   family: MissionGroups | undefined;
   onOpen: OpenThread;
-  selection: Selection | null;
+  working: boolean;
+  agents: readonly MissionControlItem[];
 }) {
   const gt = useGT();
   const m = useMessages();
   const { thread, unread } = item;
-  const selected = selection?.parent === missionThreadKey(thread);
   const response = useMissionControlAction(thread);
   const { action, question, requestId } = response;
   const { sendPrompt } = useMissionControlActions();
   const target = JSON.stringify([threadKey(item), requestId]);
   const hasDraft = useAtomValue(drafts, (map) => map.has(target));
   const [editing, setEditing] = useState(hasDraft);
-  const agents = missionTeamAgents(thread, family);
-  const sideChats = family
-    ? [...family.working, ...family.recent, ...family.older].filter(
-        (child) => child.thread.lineage.sideChat,
-      )
-    : [];
-  const sideCount = family?.unreadSideChats ?? 0;
   const activeChild = family?.working.find(needsInput);
   const statusItem = needsInput(item)
     ? item
@@ -395,17 +389,16 @@ function ThreadRow({
   return (
     <article
       className={cn(
-        "min-w-0 rounded-lg border border-transparent p-2 hover:bg-accent/60",
-        selected && "border-info/25 bg-info/5",
+        "flex min-w-0 flex-col gap-1 px-2 py-3 hover:bg-accent/40",
+        working && "rounded-xl border bg-card p-4",
       )}
     >
       <div className="relative flex items-center gap-2.5">
-        <MissionAvatar thread={thread} size={30} />
+        <MissionAvatar thread={thread} size={working ? 36 : 30} />
         <div className="min-w-0 flex-1">
           <Link
             to="/$environmentId/$threadId"
             params={buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id))}
-            aria-current={selected && !selection.child ? "true" : undefined}
             onClick={(event) => {
               if (
                 event.button !== 0 ||
@@ -421,7 +414,11 @@ function ThreadRow({
             className="rounded-md outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
           >
             <h3
-              className={cn("truncate text-sm", unread ? "font-semibold" : "font-medium")}
+              className={cn(
+                "truncate text-sm",
+                unread ? "font-semibold" : "font-medium",
+                working && "text-base",
+              )}
               dir="auto"
             >
               {unread && (
@@ -451,20 +448,25 @@ function ThreadRow({
           </div>
         </div>
         {agents.length > 0 && (
-          <GitForkIcon aria-label={gt`Team`} className="size-3.5 shrink-0 text-muted-foreground" />
-        )}
-        {sideCount > 0 && (
-          <button
-            type="button"
-            onClick={() => onOpen(thread)}
-            className="relative flex shrink-0 cursor-pointer items-center gap-1 rounded bg-info/10 px-1 text-xs text-info-foreground"
+          <Button
+            variant="ghost-muted"
+            size="compact"
+            data-link-hint-target
+            aria-label={gt`Agents`}
+            onClick={() => onOpen(thread, undefined, true)}
           >
-            <span role="img" aria-label={gt`Unread side chats (${{ count: sideCount }})`}>
-              <MessageSquareIcon className="size-3" />
-            </span>
-            {sideCount}
-          </button>
+            <GitForkIcon />
+            {agents.length}
+            {agents.some((agent) => agent.unread) && (
+              <span
+                role="img"
+                aria-label={gt`Unread result`}
+                className="size-1.5 rounded-full bg-info"
+              />
+            )}
+          </Button>
         )}
+        <MissionSideChats groups={family} onSelect={(child) => onOpen(thread, child)} compact />
         {jumpLabel ? (
           <Kbd aria-hidden>{jumpLabel}</Kbd>
         ) : (
@@ -478,11 +480,12 @@ function ThreadRow({
           </time>
         )}
       </div>
-      <div className="mt-1 flex items-start gap-1 pl-10">
+      <div className={cn("flex items-start gap-2", working ? "mt-2" : "pl-10")}>
         <p
           className={cn(
-            "min-w-0 flex-1 text-xs wrap-anywhere text-secondary-label",
-            !question && "line-clamp-2",
+            "min-w-0 flex-1 wrap-anywhere text-secondary-label",
+            working ? "text-sm" : "text-xs",
+            !question && (working ? "line-clamp-3" : "line-clamp-2"),
           )}
         >
           {question || item.summary}
@@ -511,49 +514,19 @@ function ThreadRow({
           onSent={() => setEditing(false)}
         />
       )}
-      {activeChild && !activeChild.thread.lineage.sideChat && agents.includes(activeChild) && (
-        <button
-          type="button"
-          className="mt-1 flex w-full cursor-pointer items-center gap-1.5 rounded py-1 pl-10 text-xs text-warning-foreground hover:underline"
-          onClick={() => onOpen(thread, activeChild.thread)}
-          data-link-hint-target
-        >
-          <GitForkIcon className="size-3 shrink-0" />
-          <span dir="auto" className="truncate">
-            {activeChild.thread.title}
-          </span>
-        </button>
-      )}
-      {sideChats.length > 0 && (
-        <div className="mt-1 max-h-36 overflow-y-auto pl-7">
-          {sideChats.map((side) => (
-            <button
-              key={missionThreadKey(side.thread)}
-              type="button"
-              data-link-hint-target
-              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
-              aria-pressed={selected && selection.child === missionThreadKey(side.thread)}
-              onClick={() => onOpen(thread, side.thread)}
-            >
-              <MessageSquareIcon className="size-3.5 shrink-0" />
-              <span dir="auto" className="truncate">
-                {side.thread.title}
-              </span>
-              {side.unread && (
-                <span
-                  role="img"
-                  aria-label={gt`Unread result`}
-                  className="size-1.5 shrink-0 rounded-full bg-info"
-                />
-              )}
-              {needsInput(side) && (
-                <span
-                  className="ml-auto size-1.5 shrink-0 rounded-full bg-warning"
-                  aria-label={gt`Needs you`}
-                />
-              )}
-            </button>
-          ))}
+      {activeChild && agents.includes(activeChild) && (
+        <div className="flex min-w-0 ps-10">
+          <Button
+            size="xs"
+            variant="ghost-warning"
+            data-link-hint-target
+            onClick={() => onOpen(thread, activeChild.thread, true)}
+          >
+            <GitForkIcon />
+            <span className="max-w-[55cqw] truncate" dir="auto">
+              {activeChild.thread.title}
+            </span>
+          </Button>
         </div>
       )}
     </article>
@@ -574,17 +547,17 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section aria-label={label}>
+    <section aria-label={label} className="border-b py-2 last:border-b-0">
       <h2>
         <button
           type="button"
           onClick={toggle}
           aria-expanded={expanded}
-          className="flex w-full cursor-pointer items-center gap-1.5 px-1 py-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+          className="flex w-full cursor-pointer items-center gap-2 py-2 text-sm font-medium hover:text-foreground"
         >
           <ChevronDownIcon className={cn("size-3", !expanded && "-rotate-90")} />
           {label}
-          <span className="tabular-nums">{count}</span>
+          <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
         </button>
       </h2>
       {expanded && children}
@@ -594,24 +567,34 @@ function Section({
 
 export function MissionControlView() {
   const gt = useGT();
-  const inbox = useRef<HTMLDivElement>(null);
+  const navigateToMainApp = useNavigateToMainApp();
+  const page = useRef<HTMLElement>(null);
+  const scrollTop = useRef(0);
+  const restoreScroll = useStableCallback((node: HTMLDivElement | null) => {
+    if (node) node.scrollTop = scrollTop.current;
+  });
   const [selection, setSelection] = useState<Selection | null>(null);
   const [creating, setCreating] = useState(false);
   const [timeline, setTimeline] = useState(false);
   const [filterKey, setFilterKey] = useState<string | null>(null);
-  const [attentionOpen, setAttentionOpen] = useState(true);
-  const [unreadOpen, setUnreadOpen] = useState(true);
   const [workingOpen, setWorkingOpen] = useState(true);
+  const [unreadOpen, setUnreadOpen] = useState(true);
   const [recentOpen, setRecentOpen] = useState(true);
   const [olderExpanded, setOlderExpanded] = useState(false);
   const [olderLimit, setOlderLimit] = useState(PAGE_SIZE);
-  function openThread(parent: Thread, child?: Thread) {
-    // Reading a result moves its row. Keep focus off the outgoing row or child so recovery
-    // doesn't enter Insert mode in the parent.
-    inbox.current?.focus({ preventScroll: true });
-    setTimeline(false);
+  function openThread(parent: Thread, child?: Thread, team = false) {
+    // Keep focus on the page while the outgoing conversation unmounts.
+    page.current?.focus({ preventScroll: true });
     setCreating(false);
-    setSelection({ parent: missionThreadKey(parent), child: child && missionThreadKey(child) });
+    setSelection({
+      parent: missionThreadKey(parent),
+      child: child && missionThreadKey(child),
+      team,
+    });
+  }
+  function closeThread() {
+    page.current?.focus({ preventScroll: true });
+    setSelection(null);
   }
   function onFilter(key: string | null) {
     setFilterKey(key);
@@ -634,29 +617,28 @@ export function MissionControlView() {
     groups,
     unread,
     recentlyRead,
-    resultParents,
   } = data;
-  function openResult(item: MissionControlItem) {
-    const parent = resultParents.get(missionThreadKey(item.thread));
-    if (parent) openThread(parent, item.thread);
-    else openThread(item.thread);
-  }
   const activeFilter = filteredProject ? projectKey(filteredProject) : null;
   const attention: MissionControlItem[] = [];
-  const working: MissionControlItem[] = [];
+  const running: MissionControlItem[] = [];
+  const teams = new Map<Thread, MissionControlItem[]>();
+  const workingAgents: { parent: Thread; agent: MissionControlItem }[] = [];
   for (const item of groups.working) {
     const family = childrenByParent.get(missionThreadKey(item.thread));
+    const agents = missionTeamAgents(item.thread, family);
+    teams.set(item.thread, agents);
+    for (const agent of agents) {
+      if (agent.status === "working" || agent.status === "preparing" || agent.status === "waiting")
+        workingAgents.push({ parent: item.thread, agent });
+    }
     if (needsInput(item) || family?.working.some(needsInput)) attention.push(item);
-    else working.push(item);
+    else running.push(item);
   }
-  // A child result opens in its parent and must not take a main-chat shortcut slot.
-  const unreadMain = unreadOpen
-    ? unread.filter((item) => !resultParents.has(missionThreadKey(item.thread)))
-    : [];
+  const working = [...attention, ...running];
+  const workingCount = working.length + workingAgents.length;
   const visible = [
-    ...(attentionOpen ? attention : []),
-    ...unreadMain,
     ...(workingOpen ? working : []),
+    ...(unreadOpen ? unread : []),
     ...(recentOpen ? recentlyRead : []),
     ...groups.older,
   ];
@@ -692,6 +674,11 @@ export function MissionControlView() {
           ({ thread }) => missionThreadKey(thread) === selection.child,
         )?.thread
       : undefined;
+  function back() {
+    if (selectedParent && (selectedChild || selection?.team)) {
+      openThread(selectedParent, undefined, !!selectedChild && selection?.team);
+    } else closeThread();
+  }
   const onKeyDown = useStableCallback((event: KeyboardEvent) => {
     if (
       event.ctrlKey ||
@@ -702,20 +689,19 @@ export function MissionControlView() {
       isEditableFocused(event.target)
     )
       return false;
-    if (!timeline && !creating && (event.key === "j" || event.key === "k")) {
+    if ((!timeline || selectedParent) && !creating && (event.key === "j" || event.key === "k")) {
       navigate(event, event.key === "j" ? "next" : "previous");
       return;
     }
     if (event.key !== "Escape" || event.repeat) return false;
     if (creating) setCreating(false);
+    else if (selectedParent) back();
     else if (timeline) setTimeline(false);
-    else if (selectedChild && selectedParent) openThread(selectedParent);
-    else if (selectedParent) setSelection(null);
     else return false;
     event.preventDefault();
     event.stopPropagation();
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scope thread navigation to the dashboard and both embedded conversations.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the same thread order across the inbox and its chat pages.
   useEffect(() => {
     const commands: CommandHandlers = {
       "thread.previous": (event) => navigate(event, "previous"),
@@ -746,305 +732,261 @@ export function MissionControlView() {
       return [projectKey(p), env ? p.title + " · " + env : p.title];
     }),
   );
+  const showInbox = !timeline && !selectedParent;
   const withSummary = useMissionSummaries(
-    timeline ? [] : groups.working,
-    timeline ? [] : [...unreadMain, ...(recentOpen ? recentlyRead : [])],
-    timeline ? [] : groups.older,
+    showInbox && workingOpen ? [...working, ...workingAgents.map(({ agent }) => agent)] : [],
+    showInbox ? [...(unreadOpen ? unread : []), ...(recentOpen ? recentlyRead : [])] : [],
+    showInbox ? groups.older : [],
   );
-  const rows = (items: readonly MissionControlItem[]) =>
-    items.map((item) => {
-      const owner = resultParents.get(missionThreadKey(item.thread));
-      if (owner) {
-        const Icon = item.thread.lineage.sideChat ? MessageSquareIcon : GitForkIcon;
-        return (
-          <button
-            key={threadKey(item)}
-            type="button"
-            data-link-hint-target
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg p-2 text-start hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-            onClick={() => openResult(item)}
-          >
-            <MissionAvatar thread={item.thread} size={30} />
-            <span className="min-w-0 flex-1">
-              <span dir="auto" className="block truncate text-sm font-semibold">
-                <span
-                  role="img"
-                  aria-label={gt`Unread result`}
-                  className="me-1.5 inline-block size-2 rounded-full bg-info align-middle"
-                />
-                {item.thread.lineage.sideChat
-                  ? item.thread.title
-                  : formatSubagentDisplayTitle(item.thread.title)}
-              </span>
-              <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                <Icon className="size-3 shrink-0" />
-                <span
-                  className="truncate"
-                  dir="auto"
-                >{gt`Part of ${{ thread: owner.title }}`}</span>
-              </span>
-            </span>
-          </button>
-        );
-      }
-      return (
-        <ThreadRow
-          key={threadKey(item)}
-          item={withSummary(item)}
-          jumpLabel={jumpLabels.get(item.thread)}
-          now={now}
-          family={childrenByParent.get(missionThreadKey(item.thread))}
-          selection={selection}
-          projectLabel={labels.get(projectKey(item.project)) ?? item.project.title}
-          filtered={filteredProject === item.project}
-          onOpen={openThread}
-          onFilter={onFilter}
-        />
-      );
-    });
-  const top = (attentionOpen && attention[0]) || (unreadOpen && unread[0]) || visible[0];
-  const first = top && withSummary(top);
-  const preview = selectedParent && selectedProject;
+  const rows = (items: readonly MissionControlItem[], cards = false) =>
+    items.map((item) => (
+      <ThreadRow
+        key={threadKey(item)}
+        item={withSummary(item)}
+        jumpLabel={jumpLabels.get(item.thread)}
+        now={now}
+        family={childrenByParent.get(missionThreadKey(item.thread))}
+        working={cards}
+        agents={
+          teams.get(item.thread) ??
+          missionTeamAgents(item.thread, childrenByParent.get(missionThreadKey(item.thread)))
+        }
+        projectLabel={labels.get(projectKey(item.project)) ?? item.project.title}
+        filtered={filteredProject === item.project}
+        onOpen={openThread}
+        onFilter={onFilter}
+      />
+    ));
   return (
     <SidebarInset
       {...workspaceAreaProps("mission-control", 1)}
+      ref={page}
       className="@container/control h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <WorkspacePageHeader electron={isElectron} className="border-b">
-        <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
-          <LayoutGridIcon className="size-4 shrink-0" />
-          <span className="truncate @max-xl/control:sr-only">{gt`Control Plane`}</span>
-        </h1>
-        <div
-          data-workspace-titlebar-controls
-          className="flex min-w-0 items-center gap-1 [-webkit-app-region:no-drag]"
-        >
-          <div className="flex items-center rounded-lg bg-muted/60 p-0.5">
-            <Button
-              size="compact"
-              variant={timeline ? "ghost-muted" : "outline"}
-              aria-pressed={!timeline}
-              onClick={() => setTimeline(false)}
-            >
-              <InboxIcon />
-              {gt`Inbox`}
-              {attention.length > 0 && (
-                <span className="rounded bg-warning-surface px-1 text-warning-foreground">
-                  {attention.length}
-                </span>
-              )}
-            </Button>
-            <Button
-              size="compact"
-              variant={timeline ? "outline" : "ghost-muted"}
-              aria-pressed={timeline}
-              onClick={() => {
-                setCreating(false);
-                setTimeline(true);
-              }}
-            >
-              <ChartNoAxesGanttIcon />
-              {gt`Timeline`}
-            </Button>
-          </div>
-          <RecentMainChatsButton />
-        </div>
-      </WorkspacePageHeader>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 @3xl/control:p-5">
-        <div className="flex items-center gap-2">
-          <h2 className="min-w-0 flex-1 truncate text-xl font-semibold tracking-tight">
-            {timeline ? gt`Timeline` : gt`Inbox`}
-          </h2>
-          {activeFilter && (
-            <Button size="icon-xs" variant="ghost-muted" onClick={() => onFilter(null)}>
-              <XIcon />
-              <span className="sr-only">
-                <T>Show all projects</T>
-              </span>
-            </Button>
-          )}
-          <div className="min-w-0 max-w-[40%]">
-            <ProjectPicker
-              projects={projects}
-              labels={labels}
-              value={activeFilter}
-              onChange={onFilter}
-              allowAll
-            />
-          </div>
-          {!timeline && (
-            <Button
-              size="compact"
-              disabled={!projects.length}
-              aria-expanded={creating}
-              aria-label={creating ? gt`Close` : gt`New chat`}
-              onClick={() => setCreating(!creating)}
-            >
-              {creating ? <XIcon /> : <PlusIcon />}
-              <span className="@max-md/control:sr-only">{creating ? gt`Close` : gt`New chat`}</span>
-            </Button>
-          )}
-        </div>
-        {creating && (
-          <NewThread
-            key={activeFilter}
-            projects={data.scopedProjects}
-            labels={labels}
-            onSent={(parent) => {
-              setCreating(false);
-              setWorkingOpen(true);
-              setAttentionOpen(true);
-              setSelection((current) =>
-                current === selection ? { parent, child: undefined } : current,
-              );
-            }}
-          />
-        )}
-        {timeline ? (
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <MissionControlTimeline
-              items={[...groups.working, ...groups.recent, ...groups.older]}
-              childrenByParent={childrenByParent}
-              now={now}
-              onOpen={openThread}
-            />
-          </div>
-        ) : (
-          <div
-            ref={inbox}
-            tabIndex={-1}
-            role="group"
-            aria-label={gt`Inbox`}
-            className="flex min-h-0 flex-1 overflow-hidden rounded-xl border bg-card"
+      {selectedParent && selectedProject ? (
+        <MissionControlThreadPane
+          key={missionThreadKey(selectedParent)}
+          parent={selectedParent}
+          project={selectedProject}
+          projectLabel={labels.get(projectKey(selectedProject)) ?? selectedProject.title}
+          child={selectedChild}
+          groups={family}
+          team={selection?.team === true}
+          onTeam={() => openThread(selectedParent, undefined, true)}
+          onBack={back}
+          onSideChatOpened={(sideChat) => {
+            // A fork can finish after the user has switched pages.
+            setSelection((current) =>
+              current === selection && current
+                ? { parent: current.parent, child: missionThreadKey(sideChat) }
+                : current,
+            );
+          }}
+          onSelect={(child) =>
+            openThread(selectedParent, child, !!child && !child.lineage.sideChat)
+          }
+          onClose={closeThread}
+        />
+      ) : (
+        <>
+          <WorkspacePageHeader
+            electron={isElectron}
+            className="border-b pl-(--workspace-controls-left)!"
           >
-            <div
-              data-control-plane-inbox=""
-              className={cn(
-                "min-h-0 w-full overflow-y-auto overscroll-contain bg-muted/20 p-2 @2xl/control:w-[clamp(16rem,34%,25rem)] @2xl/control:shrink-0 @2xl/control:border-r",
-                preview && "@max-2xl/control:hidden",
-              )}
-            >
-              {attention.length > 0 && (
-                <Section
-                  label={gt`Needs you`}
-                  count={attention.length}
-                  expanded={attentionOpen}
-                  toggle={() => setAttentionOpen(!attentionOpen)}
-                >
-                  {rows(attention)}
-                </Section>
-              )}
-              {unread.length > 0 && (
-                <Section
-                  label={gt`Unread results`}
-                  count={unread.length}
-                  expanded={unreadOpen}
-                  toggle={() => setUnreadOpen(!unreadOpen)}
-                >
-                  {rows(unread)}
-                </Section>
-              )}
-              <Section
-                label={gt`Working`}
-                count={working.length}
-                expanded={workingOpen}
-                toggle={() => setWorkingOpen(!workingOpen)}
+            <div className="[-webkit-app-region:no-drag]">
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                aria-label={gt`Back`}
+                data-link-hint-target
+                onClick={() => void navigateToMainApp()}
               >
-                {rows(working)}
-              </Section>
-              <Section
-                label={gt`Recently completed`}
-                count={recentlyRead.length}
-                expanded={recentOpen}
-                toggle={() => setRecentOpen(!recentOpen)}
-              >
-                {rows(recentlyRead)}
-              </Section>
-              <Section
-                label={gt`Older threads`}
-                count={data.olderCount}
-                expanded={olderExpanded}
-                toggle={() => setOlderExpanded(!olderExpanded)}
-              >
-                {rows(groups.older)}
-                {data.olderFailed ? (
-                  <div
-                    role="alert"
-                    className="flex items-center gap-2 text-xs text-destructive-foreground"
-                  >
-                    {gt`Could not load older threads.`}
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      onClick={data.retryOlder}
-                    >{gt`Retry`}</Button>
-                  </div>
-                ) : data.olderLoading ? (
-                  <p className="p-2 text-xs text-muted-foreground">{gt`Loading…`}</p>
-                ) : (
-                  groups.older.length < data.olderCount && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setOlderLimit(olderLimit + PAGE_SIZE)}
-                    >{gt`Show more`}</Button>
-                  )
-                )}
-              </Section>
+                <ArrowLeftIcon />
+              </Button>
             </div>
-            {selectedParent && selectedProject ? (
-              <MissionControlThreadPane
-                key={missionThreadKey(selectedParent)}
-                parent={selectedParent}
-                project={selectedProject}
-                projectLabel={labels.get(projectKey(selectedProject)) ?? selectedProject.title}
-                child={selectedChild}
-                groups={family}
-                onSideChatOpened={(sideChat) => {
-                  // A fork can finish after a different parent or child was selected.
+            <h1 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold @max-xl/control:sr-only">
+              <LayoutGridIcon className="size-4 shrink-0" />
+              <span className="truncate">{gt`Control Plane`}</span>
+            </h1>
+            <div
+              data-workspace-titlebar-controls
+              className="flex min-w-0 items-center gap-1 [-webkit-app-region:no-drag] @max-xl/control:flex-1"
+            >
+              <div className="flex items-center">
+                <Button
+                  size="compact"
+                  variant={timeline ? "ghost-muted" : "outline"}
+                  aria-pressed={!timeline}
+                  onClick={() => setTimeline(false)}
+                >
+                  <InboxIcon />
+                  <span className="@max-2xl/control:sr-only">{gt`Inbox`}</span>
+                  {attention.length > 0 && (
+                    <span className="rounded bg-warning-surface px-1 text-warning-foreground">
+                      <span className="sr-only">{gt`Needs you`}</span>
+                      {attention.length}
+                    </span>
+                  )}
+                </Button>
+                <Button
+                  size="compact"
+                  variant={timeline ? "outline" : "ghost-muted"}
+                  aria-pressed={timeline}
+                  onClick={() => {
+                    setCreating(false);
+                    setTimeline(true);
+                  }}
+                >
+                  <ChartNoAxesGanttIcon />
+                  <span className="@max-2xl/control:sr-only">{gt`Timeline`}</span>
+                </Button>
+              </div>
+              <RecentMainChatsButton />
+              {activeFilter && (
+                <Button size="icon-xs" variant="ghost-muted" onClick={() => onFilter(null)}>
+                  <XIcon />
+                  <span className="sr-only">
+                    <T>Show all projects</T>
+                  </span>
+                </Button>
+              )}
+              <div className="ms-auto min-w-0 max-w-[min(28cqw,15rem)]">
+                <ProjectPicker
+                  projects={projects}
+                  labels={labels}
+                  value={activeFilter}
+                  onChange={onFilter}
+                  allowAll
+                />
+              </div>
+              {!timeline && (
+                <Button
+                  size="compact"
+                  disabled={!projects.length}
+                  aria-expanded={creating}
+                  aria-label={creating ? gt`Close` : gt`New chat`}
+                  onClick={() => setCreating(!creating)}
+                >
+                  {creating ? <XIcon /> : <PlusIcon />}
+                  <span className="@max-3xl/control:sr-only">
+                    {creating ? gt`Close` : gt`New chat`}
+                  </span>
+                </Button>
+              )}
+            </div>
+          </WorkspacePageHeader>
+          <div
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3 @3xl/control:px-7"
+            key={timeline ? "timeline" : "inbox"}
+            ref={timeline ? undefined : restoreScroll}
+            onScroll={
+              timeline
+                ? undefined
+                : (event) => {
+                    scrollTop.current = event.currentTarget.scrollTop;
+                  }
+            }
+          >
+            {creating && (
+              <NewThread
+                key={activeFilter}
+                projects={data.scopedProjects}
+                labels={labels}
+                onSent={(parent) => {
+                  setCreating(false);
+                  setWorkingOpen(true);
                   setSelection((current) =>
-                    current === selection && current
-                      ? { ...current, child: missionThreadKey(sideChat) }
-                      : current,
+                    current === selection ? { parent, child: undefined } : current,
                   );
                 }}
-                onSelect={(child) => openThread(selectedParent, child)}
-                onClose={() => setSelection(null)}
+              />
+            )}
+            {timeline ? (
+              <MissionControlTimeline
+                items={[...groups.working, ...groups.recent, ...groups.older]}
+                childrenByParent={childrenByParent}
+                now={now}
+                onOpen={openThread}
               />
             ) : (
-              <div className="scrollbar-gutter-both hidden min-w-0 flex-1 flex-col items-center justify-center gap-3 overflow-auto p-6 text-center @2xl/control:flex">
-                {first ? (
-                  <>
-                    <MissionAvatar thread={first.thread} size={44} />
-                    <span className="text-xs text-muted-foreground">
-                      {labels.get(projectKey(first.project))}
-                    </span>
-                    <h2 className="max-w-md text-lg font-semibold wrap-anywhere" dir="auto">
-                      {first.thread.title}
-                    </h2>
-                    {first.summary && (
-                      <p
-                        className="max-w-md text-sm wrap-anywhere text-muted-foreground"
-                        dir="auto"
-                      >
-                        {first.summary}
-                      </p>
-                    )}
-                    <Button
-                      data-link-hint-target
-                      size="sm"
-                      variant="outline"
-                      onClick={() => openResult(first)}
-                    >{gt`Open thread`}</Button>
-                  </>
-                ) : (
-                  <p className="text-sm text-muted-foreground">{gt`No active threads`}</p>
+              <div data-control-plane-inbox="" role="group" aria-label={gt`Inbox`}>
+                <Section
+                  label={gt`Working`}
+                  count={workingCount}
+                  expanded={workingOpen}
+                  toggle={() => setWorkingOpen(!workingOpen)}
+                >
+                  {workingCount ? (
+                    <div className="grid gap-3 pb-2 @3xl/control:grid-cols-2 @7xl/control:grid-cols-3">
+                      {rows(working, true)}
+                      {workingAgents.map(({ parent, agent }) => (
+                        <MissionAgentCard
+                          key={threadKey(agent)}
+                          parent={parent}
+                          now={now}
+                          item={withSummary(agent)}
+                          onSelect={(child) => openThread(parent, child, true)}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="px-2 pb-2 text-sm text-muted-foreground">{gt`No active threads`}</p>
+                  )}
+                </Section>
+                {unread.length > 0 && (
+                  <Section
+                    label={gt`Unread results`}
+                    count={unread.length}
+                    expanded={unreadOpen}
+                    toggle={() => setUnreadOpen(!unreadOpen)}
+                  >
+                    {rows(unread)}
+                  </Section>
                 )}
+                <Section
+                  label={gt`Recently completed`}
+                  count={recentlyRead.length}
+                  expanded={recentOpen}
+                  toggle={() => setRecentOpen(!recentOpen)}
+                >
+                  {rows(recentlyRead)}
+                </Section>
+                <Section
+                  label={gt`Older threads`}
+                  count={data.olderCount}
+                  expanded={olderExpanded}
+                  toggle={() => setOlderExpanded(!olderExpanded)}
+                >
+                  {rows(groups.older)}
+                  {data.olderFailed ? (
+                    <div
+                      role="alert"
+                      className="flex items-center gap-2 text-xs text-destructive-foreground"
+                    >
+                      {gt`Could not load older threads.`}
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={data.retryOlder}
+                      >{gt`Retry`}</Button>
+                    </div>
+                  ) : data.olderLoading ? (
+                    <p className="p-2 text-xs text-muted-foreground">{gt`Loading…`}</p>
+                  ) : (
+                    groups.older.length < data.olderCount && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setOlderLimit(olderLimit + PAGE_SIZE)}
+                      >{gt`Show more`}</Button>
+                    )
+                  )}
+                </Section>
               </div>
             )}
           </div>
-        )}
-      </div>
+        </>
+      )}
     </SidebarInset>
   );
 }

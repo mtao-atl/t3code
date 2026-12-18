@@ -191,7 +191,7 @@ export function MissionControlTimeline({
 
       <section
         aria-label={gt`Runs by time`}
-        className="rounded-xl border bg-card p-3 @lg:p-4 [--name:6.5rem] @lg:[--name:11rem] @3xl:[--name:14rem]"
+        className="py-3 [--name:6.5rem] @lg:[--name:11rem] @3xl:[--name:14rem]"
       >
         <div className="grid grid-cols-[var(--name)_minmax(0,1fr)] pb-2 text-2xs text-muted-foreground">
           <span>{gt`Thread`}</span>
@@ -400,8 +400,8 @@ function RunDetail({
       ]
     : [];
   return (
-    <section aria-label={gt`Selected run`} className="rounded-xl border bg-card">
-      <div className="flex flex-wrap items-start gap-3 border-b p-4">
+    <section aria-label={gt`Selected run`} className="border-t">
+      <div className="flex flex-wrap items-start gap-3 py-4">
         <div className="min-w-0 flex-1">
           <h2 className="text-base font-medium wrap-anywhere" dir="auto">
             {item.thread.lineage.sideChat && (
@@ -434,7 +434,7 @@ function RunDetail({
           {gt`Open thread`} <ArrowRightIcon />
         </Button>
       </div>
-      <div className="grid gap-4 p-4 @2xl:grid-cols-[minmax(0,1fr)_16rem]">
+      <div className="grid gap-4 pb-4 @2xl:grid-cols-[minmax(0,1fr)_16rem]">
         <p className={cn("text-sm wrap-anywhere", !summary && "text-muted-foreground")} dir="auto">
           {summary ?? gt`No summary reported for this run.`}
         </p>

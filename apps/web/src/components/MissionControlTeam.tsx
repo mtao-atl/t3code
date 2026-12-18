@@ -180,15 +180,23 @@ function UnreadDot() {
 
 interface Tree {
   readonly children: ReadonlyMap<string, readonly MissionControlItem[]>;
-  readonly selectedKey: string;
-  readonly now: number;
   readonly onSelect: (child?: Thread) => void;
 }
 
 const nodeClass =
-  "cursor-pointer border bg-card text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:border-ring aria-pressed:bg-accent";
+  "cursor-pointer border bg-card text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
 
-function MemberCard({ item, tree }: { item: MissionControlItem; tree: Tree }) {
+export function MissionAgentCard({
+  item,
+  now,
+  parent,
+  onSelect,
+}: {
+  item: MissionControlItem;
+  now: number;
+  parent?: Thread;
+  onSelect: (thread: Thread) => void;
+}) {
   const gt = useGT();
   const m = useMessages();
   const { thread, status, timestamp, unread, summary } = item;
@@ -197,16 +205,23 @@ function MemberCard({ item, tree }: { item: MissionControlItem; tree: Tree }) {
     <button
       type="button"
       data-link-hint-target
-      aria-pressed={missionThreadKey(thread) === tree.selectedKey}
-      onClick={() => tree.onSelect(thread)}
-      className={cn(nodeClass, "flex w-full min-w-0 flex-col gap-2 rounded-lg p-2.5 shadow-xs")}
+      onClick={() => onSelect(thread)}
+      className={cn(
+        nodeClass,
+        "flex w-full min-w-0 flex-col gap-2 rounded-xl",
+        parent ? "p-4" : "p-2.5",
+      )}
     >
       <span className="flex w-full min-w-0 items-center gap-2">
-        <MissionAvatar thread={thread} />
+        <MissionAvatar thread={thread} size={parent ? 36 : 28} />
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-1.5">
             <span
-              className={cn("truncate text-sm", unread ? "font-semibold" : "font-medium")}
+              className={cn(
+                "truncate",
+                parent ? "text-base" : "text-sm",
+                unread ? "font-semibold" : "font-medium",
+              )}
               dir="auto"
             >
               {formatSubagentDisplayTitle(thread.title)}
@@ -215,6 +230,7 @@ function MemberCard({ item, tree }: { item: MissionControlItem; tree: Tree }) {
           </span>
           <span className="block truncate text-xs text-muted-foreground">
             {formatModelSlugName(thread.modelSelection.model)}
+            {parent && <> · {gt`Part of ${{ thread: parent.title }}`}</>}
           </span>
         </span>
       </span>
@@ -230,8 +246,8 @@ function MemberCard({ item, tree }: { item: MissionControlItem; tree: Tree }) {
           dateTime={timestamp}
         >
           {live
-            ? formatElapsedDurationLabel(timestamp, tree.now, m)
-            : formatRelativeTimeLabel(timestamp, tree.now, m)}
+            ? formatElapsedDurationLabel(timestamp, now, m)
+            : formatRelativeTimeLabel(timestamp, now, m)}
         </time>
       </span>
     </button>
@@ -255,7 +271,6 @@ function SubAgents({ owner, tree, className }: { owner: string; tree: Tree; clas
             <button
               type="button"
               data-link-hint-target
-              aria-pressed={key === tree.selectedKey}
               onClick={() => tree.onSelect(item.thread)}
               className={cn(
                 nodeClass,
@@ -292,12 +307,10 @@ function SubAgents({ owner, tree, className }: { owner: string; tree: Tree; clas
 export function MissionControlTeam({
   parent,
   agents,
-  selected,
   onSelect,
 }: {
   parent: Thread;
   agents: readonly MissionControlItem[];
-  selected: Thread | undefined;
   onSelect: (child?: Thread) => void;
 }) {
   const gt = useGT();
@@ -313,12 +326,7 @@ export function MissionControlTeam({
     if (siblings) siblings.push(member);
     else children.set(key, [member]);
   }
-  const tree: Tree = {
-    children,
-    selectedKey: selected ? missionThreadKey(selected) : leadKey,
-    now,
-    onSelect,
-  };
+  const tree: Tree = { children, onSelect };
   const roots = children.get(leadKey) ?? [];
   const count = agents.length;
   const leadStatus = describeStatus(
@@ -328,10 +336,7 @@ export function MissionControlTeam({
     parent.latestRun?.status === "completed",
   );
   return (
-    <section
-      aria-label={gt`Delegated tasks`}
-      className="relative overflow-hidden rounded-xl border bg-muted/30 px-3 pt-2.5 pb-3"
-    >
+    <section aria-label={gt`Delegated tasks`} className="relative py-4">
       <p className="mb-2 text-xs text-muted-foreground">
         {gt`${plural({ count }, { one: part`${{ count }} subagent`, other: part`${{ count }} subagents` })}`}
       </p>
@@ -339,7 +344,6 @@ export function MissionControlTeam({
         <button
           type="button"
           data-link-hint-target
-          aria-pressed={tree.selectedKey === leadKey}
           onClick={() => onSelect()}
           className={cn(
             nodeClass,
@@ -372,7 +376,7 @@ export function MissionControlTeam({
                 key={key}
                 className="relative flex max-w-64 min-w-40 flex-1 flex-col px-1 pt-4 before:absolute before:inset-x-0 before:top-0 before:border-t before:border-muted-foreground/35 first:before:start-1/2 last:before:end-1/2 after:absolute after:start-1/2 after:top-0 after:h-4 after:border-s after:border-muted-foreground/35"
               >
-                <MemberCard item={item} tree={tree} />
+                <MissionAgentCard item={item} now={now} onSelect={onSelect} />
                 <SubAgents owner={key} tree={tree} className="ms-5" />
               </li>
             );

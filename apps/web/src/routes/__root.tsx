@@ -227,8 +227,8 @@ function RootRouteBranch() {
   );
   const appShell = (
     <CommandPalette>
-      {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
-      <AppSidebarLayout showSidebar={!isWelcome}>
+      {/* Control Plane has its own inbox. Leave the user's sidebar preference intact elsewhere. */}
+      <AppSidebarLayout showSidebar={!isWelcome && !/^\/mission-control\/?$/.test(pathname)}>
         <Outlet />
       </AppSidebarLayout>
       {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}

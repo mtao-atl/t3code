@@ -272,8 +272,6 @@ export function useMissionControlData(input: {
   const directChildren = indexMissionChildren(threads);
   const childrenByParent = new Map<string, MissionGroups>();
   const parentActivity = new Map<string, "working" | "recent">();
-  const unread: MissionControlItem[] = [];
-  const resultParents = new Map<string, Thread>();
   for (const parent of visible) {
     const key = missionThreadKey(parent);
     const direct = directChildren.get(key);
@@ -299,19 +297,15 @@ export function useMissionControlData(input: {
     if (!children.length) continue;
     const family = groupThreads(children, byProject, now, { nativeChildren, localVisits });
     childrenByParent.set(key, family);
-    // A child can finish while its parent is still running or waiting for an answer.
-    for (const item of family.recent) {
-      if (!item.unread || item.thread.lineage.workflowStep) continue;
-      unread.push(item);
-      resultParents.set(missionThreadKey(item.thread), parent);
-    }
     if (family.working.length > 0) parentActivity.set(key, "working");
     else if (family.unreadSideChats > 0) parentActivity.set(key, "recent");
   }
   const groups = groupThreads(visible, byProject, now, { parentActivity, localVisits });
+  const unread: MissionControlItem[] = [];
   const recentlyRead: MissionControlItem[] = [];
   for (const item of groups.recent) {
-    if (item.unread) unread.push(item);
+    // A remote delegate can still be listed if its parent is unavailable.
+    if (item.unread && !item.thread.delegatedFrom) unread.push(item);
     else recentlyRead.push(item);
   }
   const shelf = useOlderSettledShelf({
@@ -331,8 +325,7 @@ export function useMissionControlData(input: {
   );
   return {
     groups: { ...groups, older },
-    unread: unread.sort(newestFirst),
-    resultParents,
+    unread,
     recentlyRead,
     olderCount: groups.older.length + shelf.unloadedCount(visible),
     olderFailed,
