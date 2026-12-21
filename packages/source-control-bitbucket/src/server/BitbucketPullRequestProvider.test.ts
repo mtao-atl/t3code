@@ -328,6 +328,37 @@ it.effect("serves only Bitbucket Cloud hosts unless an API base url is configure
 );
 
 describe("bitbucketViewerPermissions", () => {
+  it.effect(
+    "allows a rebase on the write-time permission check only for a writable Cloud repository",
+    () =>
+      Effect.gen(function* () {
+        for (const canWrite of [true, false]) {
+          const provider = yield* make.pipe(
+            Effect.provide(
+              Layer.mock(BitbucketPullRequestApi.BitbucketPullRequestApi)({
+                getRepositoryPermission: () => Effect.succeed(canWrite),
+              }),
+            ),
+          );
+          const ref = {
+            cwd: "/repo",
+            host: "bitbucket.org",
+            repository: "acme/web",
+            number: 7,
+            includeUpdateBranch: true,
+          };
+          const permissions = yield* provider.getViewerPermissions(ref);
+          expect(permissions.actions.includes("update-branch")).toBe(canWrite);
+          expect(permissions.updateMethods ?? []).toEqual(canWrite ? ["rebase"] : []);
+          const custom = yield* provider.getViewerPermissions({
+            ...ref,
+            host: "bitbucket.example.org",
+          });
+          expect(custom.actions).not.toContain("update-branch");
+        }
+      }),
+  );
+
   it("keeps merge from credentials that can only read the repository", () => {
     expect(bitbucketViewerPermissions({ canWrite: false })).toEqual({
       actions: ["close"],

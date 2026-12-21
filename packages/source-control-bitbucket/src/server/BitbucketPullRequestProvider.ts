@@ -29,6 +29,7 @@ const CAPABILITIES: PullRequestCapabilities = {
   comment: true,
   actions: [...definition.changeRequestActions],
   mergeMethods: ["merge", "squash", "rebase"],
+  updateMethods: ["rebase"],
   search: true,
   reactions: false,
   mentions: false,
@@ -72,9 +73,14 @@ interface CommitPair extends PullRequestTarget {
  */
 export function bitbucketViewerPermissions(input: {
   readonly canWrite: boolean;
+  readonly canRebase?: boolean;
 }): PullRequestViewerPermissions {
+  const rebase = input.canWrite && input.canRebase;
   return {
-    actions: CAPABILITIES.actions.filter((action) => action !== "merge" || input.canWrite),
+    actions: CAPABILITIES.actions.filter((action) =>
+      action === "update-branch" ? rebase : action !== "merge" || input.canWrite,
+    ),
+    ...(rebase ? { updateMethods: CAPABILITIES.updateMethods } : {}),
     comment: true,
     resolve: true,
     verdicts: CAPABILITIES.review.verdicts,
@@ -192,6 +198,7 @@ export const make = Effect.gen(function* () {
       BitbucketRepositoryRemoteNotFoundError: recover,
       BitbucketPullRequestBodyReadError: recover,
       BitbucketCheckoutError: recover,
+      BitbucketRebaseError: recover,
       BitbucketPullRequestReadError: recover,
       BitbucketViewerUnavailableError: recover,
       BitbucketRepositoryUnsupportedError: recover,
@@ -329,7 +336,12 @@ export const make = Effect.gen(function* () {
               : { checksState: rollupCheckStatuses(checks.map((check) => check.status)) }),
             // Bitbucket exposes no strategy permissions; unsupported strategies fail at merge.
             mergeCapabilities: { merge: true, squash: true, rebase: true },
-            viewerPermissions: bitbucketViewerPermissions({ canWrite }),
+            viewerPermissions: bitbucketViewerPermissions({
+              canWrite,
+              canRebase:
+                input.host === "bitbucket.org" &&
+                BitbucketPullRequestApi.canRebaseOntoMain(pullRequest, input.repository),
+            }),
           }),
         ),
       );
@@ -386,7 +398,13 @@ export const make = Effect.gen(function* () {
     getViewerPermissions: (input) =>
       api.getRepositoryPermission({ repository: input.repository }).pipe(
         Effect.mapError(fail("getViewerPermissions")),
-        Effect.map((canWrite) => bitbucketViewerPermissions({ canWrite })),
+        Effect.map((canWrite) =>
+          bitbucketViewerPermissions({
+            canWrite,
+            // The action reads the PR again to verify the target and the pinned head.
+            canRebase: input.includeUpdateBranch === true && input.host === "bitbucket.org",
+          }),
+        ),
       ),
 
     // `/diff` returns the whole patch without pagination.
@@ -437,6 +455,10 @@ export const make = Effect.gen(function* () {
           repository: input.repository,
           number: input.number,
           action: input.action,
+          ...(input.expectedHeadSha === undefined
+            ? {}
+            : { expectedHeadSha: input.expectedHeadSha }),
+          ...(input.updateMethod === undefined ? {} : { updateMethod: input.updateMethod }),
           ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
         })
         .pipe(

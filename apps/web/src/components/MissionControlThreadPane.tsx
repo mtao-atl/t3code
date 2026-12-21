@@ -267,7 +267,6 @@ export function MissionControlThreadPane({
             onPressedChange={() => onPanel(selected && !child ? "thread" : target)}
           >
             <Icon className="size-4" />
-            <span className="hidden @4xl/control:inline">{label}</span>
             {count > 0 && (
               <span className="hidden tabular-nums text-muted-foreground @xl/control:inline">
                 {count}

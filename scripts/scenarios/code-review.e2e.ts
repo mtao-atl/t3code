@@ -2,6 +2,8 @@
 import {
   OrchestrationV2ThreadProjectionJson,
   ThreadId,
+  type PullRequestActivity,
+  type PullRequestChecks,
   type PullRequestDetail,
   type PullRequestListInput,
   type PullRequestListResult,
@@ -31,12 +33,13 @@ test(
         });
         return {
           projectId: projection.thread.projectId,
+          workspaceRoot: project,
           projection: yield* encodeProjection(projection),
         };
       }).pipe(Effect.scoped),
     );
 
-    await browser.addInitScript(({ projectId, projection }) => {
+    await browser.addInitScript(({ projectId, workspaceRoot, projection }) => {
       const date = "2026-10-01T00:00:00.000Z";
       const headSha = "b".repeat(40);
       const fetch = window.fetch.bind(window);
@@ -67,6 +70,9 @@ test(
           tag: string;
           payload: PullRequestListInput & {
             type: string;
+            number: number;
+            verdict: string;
+            runId: string;
             threadId: string;
             text: string;
             messageId: string;
@@ -75,21 +81,70 @@ test(
         } | null = typeof data === "string" ? JSON.parse(data) : null;
         if (request?._tag !== "Request") return send.call(this, data);
         const { tag, payload } = request;
-        const reply = (value: unknown) =>
+        const reply = (value: unknown, failure?: string) =>
           queueMicrotask(() =>
             this.dispatchEvent(
               new MessageEvent("message", {
                 data: JSON.stringify({
                   _tag: "Exit",
                   requestId: request.id,
-                  exit: { _tag: "Success", value },
+                  exit: failure
+                    ? {
+                        _tag: "Failure",
+                        cause: [
+                          {
+                            _tag: "Fail",
+                            error: {
+                              _tag: "PullRequestOperationError",
+                              operation: tag.replace("pullRequests.", ""),
+                              detail: failure,
+                            },
+                          },
+                        ],
+                      }
+                    : { _tag: "Success", value },
                 }),
               }),
             ),
           );
-        if (tag === "pullRequests.submitReview") {
+        if (tag === "pullRequests.submitReview" && payload.verdict === "comment") {
           sessionStorage.setItem("posted", JSON.stringify(payload));
           return reply(null);
+        }
+        if (tag === "pullRequests.submitReview" || tag === "pullRequests.runAction") {
+          const writes = JSON.parse(sessionStorage.getItem("writes") ?? "[]");
+          sessionStorage.setItem("writes", JSON.stringify([...writes, payload]));
+          return reply(
+            null,
+            payload.verdict === "approve" && payload.number === 18
+              ? "The head moved while approving."
+              : undefined,
+          );
+        }
+        if (tag === "pullRequests.linkedThreads") return reply({ threads: [] });
+        if (tag === "pullRequests.changeBreakdown") return reply(null);
+        if (tag === "pullRequests.checks") {
+          return reply({
+            state: "open",
+            checks: [
+              {
+                name: "Build and test",
+                status:
+                  payload.number === 17 ? "failure" : payload.number === 18 ? "pending" : "success",
+                description: null,
+                url: null,
+              },
+            ],
+          } satisfies PullRequestChecks);
+        }
+        if (tag === "pullRequests.activity") {
+          return reply({
+            comments: [],
+            commentCount: 0,
+            commentsTruncated: false,
+            reviewThreads: [],
+            commits: [],
+          } satisfies PullRequestActivity);
         }
         if (tag === "pullRequests.list" || tag === "pullRequests.detail") {
           const host = payload.host ?? "bitbucket.org";
@@ -98,6 +153,7 @@ test(
           const entries = [
             "Handle stale sessions",
             "Keep search filters on reload",
+            "Update the release tooling",
             "Unassigned change",
           ].map(
             (title, index) =>
@@ -106,35 +162,40 @@ test(
                 host,
                 projectId,
                 projectTitle: "demo",
-                repository: "example/demo",
+                repository: index === 2 ? "example/tools" : "example/demo",
                 number: index + 17,
                 title: bitbucket ? title : "GitHub " + title,
                 url:
                   "https://" +
                   host +
-                  "/example/demo/" +
+                  (index === 2 ? "/example/tools/" : "/example/demo/") +
                   (bitbucket ? "pull-requests/" : "pull/") +
                   (index + 17),
                 headBranch: "session-" + index,
-                baseBranch: "main",
+                baseBranch: index === 2 ? "develop" : "main",
                 state: "open",
                 isDraft: false,
                 author: { name: "Sky", login: "sky", avatarUrl: null },
-                mergeability: "unknown",
+                mergeability: "mergeable",
                 additions: 26,
                 deletions: 11,
                 createdAt: date,
                 updatedAt: date,
-                viewerReviewRequested: index < 2,
+                viewerReviewRequested: index < 3,
                 labels: [],
               }) as const,
           );
           if (tag === "pullRequests.detail") {
+            if (location.pathname === "/code-review")
+              sessionStorage.setItem("detail", payload.url ?? String(payload.number));
             return reply({
-              ...entries[0]!,
-              workspaceRoot: "/demo",
-              body: "",
-              headSha,
+              ...entries.find((entry) => entry.number === payload.number)!,
+              workspaceRoot,
+              body: bitbucket
+                ? "Retry the request with the current session."
+                : "Restore the saved filters when reopening search.",
+              headSha: payload.number === 18 ? "c".repeat(40) : headSha,
+              ...(bitbucket ? {} : { baseComparison: "behind" as const }),
               changedFiles: 1,
               mergedAt: null,
               closedAt: null,
@@ -145,22 +206,24 @@ test(
                 diff: true,
                 comment: true,
                 search: true,
-                actions: [],
+                actions: ["close", "update-branch"],
+                updateMethods: ["rebase"],
                 mergeMethods: [],
                 review: {
                   inlineComment: true,
                   reply: false,
                   resolve: false,
-                  verdicts: ["comment"],
+                  verdicts: ["comment", "approve", "request-changes"],
                 },
                 reviewers: { request: false, listCandidates: false },
                 edit: { changeRequest: false, comment: false },
               },
               viewerPermissions: {
-                actions: [],
+                actions: ["close", "update-branch"],
+                updateMethods: ["rebase"],
                 comment: true,
                 resolve: false,
-                verdicts: ["comment"],
+                verdicts: ["comment", "approve", "request-changes"],
                 requestReviewers: false,
               },
             } satisfies typeof PullRequestDetail.Encoded);
@@ -192,11 +255,39 @@ test(
           return reply({ sequence: 0 });
         }
         if (tag === "orchestration.dispatchCommand" && payload.type === "message.dispatch") {
+          if (sessionStorage.getItem("batch")) {
+            sessionStorage.setItem("batch:" + payload.threadId, payload.messageId);
+            return send.call(this, data);
+          }
           sessionStorage.setItem("review", payload.threadId);
           sessionStorage.setItem("message", payload.messageId);
           sessionStorage.setItem("instructions", payload.text);
           // Use the scenario's isolated Replay provider. Only the structured result is synthetic.
           return send.call(this, data);
+        }
+        if (tag === "orchestration.dispatchCommand" && payload.type === "run.interrupt") {
+          const stopped = JSON.parse(sessionStorage.getItem("stops") ?? "[]");
+          sessionStorage.setItem(
+            "stops",
+            JSON.stringify([...stopped, { threadId: payload.threadId, runId: payload.runId }]),
+          );
+          return reply({ sequence: 0 });
+        }
+        if (
+          tag === "orchestration.getThreadProjection" &&
+          sessionStorage.getItem("batch:" + payload.threadId)
+        ) {
+          const sample = JSON.parse(projection);
+          sample.thread.id = payload.threadId;
+          Object.assign(sample.runs[0], {
+            id: "run-" + payload.threadId,
+            threadId: payload.threadId,
+            userMessageId: sessionStorage.getItem("batch:" + payload.threadId),
+            status: "running",
+            completedAt: null,
+            output: null,
+          });
+          return reply(sample);
         }
         if (
           tag === "orchestration.getThreadProjection" &&
@@ -241,25 +332,205 @@ test(
     await expect(screen.getByText("Handle stale sessions", { exact: true })).toBeVisible();
     await expect(screen.getByText("Unassigned change", { exact: true })).toHaveCount(0);
     await screen.getByRole("button", "Code Review", { exact: true }).tap();
-    const queue = screen.getByRole("region", "Needs review");
-    await expect(queue.getByRole("listitem")).toHaveCount(2);
+    const queue = screen.getByRole("region", "My review requests");
+    const selectPRs = screen.getByRole("button", "Select PRs");
+    const checkboxes = queue.getByRole("checkbox");
+    await expect(queue.getByRole("listitem")).toHaveCount(3);
+    await expect(checkboxes).toHaveCount(0);
+    const demo = queue.getByRole("group", "example/demo");
+    await expect(demo.getByRole("listitem")).toHaveCount(2);
+    await expect(queue.getByRole("group", "example/tools").getByRole("listitem")).toHaveCount(1);
+    await expect(queue.getByRole("button", /All checks have passed/)).toBeVisible();
+    await expect(queue.getByRole("button", /Some checks haven't completed/)).toBeVisible();
+    const failing = demo.getByRole("button", /Some checks were not successful/);
+    await expect(failing).toBeVisible();
     await app.screenshot("review-queue");
+    await failing.tap();
+    await expect(screen.getByText("Build and test")).toBeVisible();
+    await failing.tap();
+    expect(await browser.evaluate(() => sessionStorage.getItem("detail"))).toBe(null);
+    const markDemo = demo.getByRole("checkbox", "Select all in example/demo");
+    await selectPRs.tap();
+    await expect(checkboxes).toHaveCount(5);
+    await markDemo.tap();
+    await selectPRs.tap();
+    await expect(checkboxes).toHaveCount(0);
+    await selectPRs.tap();
+    await expect(screen.getByText("2 selected")).toHaveCount(0);
+    await queue.getByRole("checkbox", "Select example/demo#18").tap();
+    await browser.keyboard.press("Escape");
+    await expect(checkboxes).toHaveCount(0);
+    await expect(screen.getByText("1 selected")).toHaveCount(0);
+    await selectPRs.tap();
+    await markDemo.tap();
+    await expect(screen.getByText("2 selected")).toBeVisible();
+    expect(
+      await browser.evaluate(() =>
+        [...document.querySelectorAll("button[aria-label]")]
+          .filter((button) =>
+            [
+              "Run reviews (2)",
+              "Approve",
+              "Request changes",
+              "Rebase onto main",
+              "Decline",
+            ].includes(button.getAttribute("aria-label") ?? ""),
+          )
+          .map((button) => button.textContent),
+      ),
+    ).toEqual(["", "", "", "", ""]);
+    await app.screenshot("review-selected");
+    await demo.getByRole("button", /example\/demo/).tap();
+    await expect(demo.getByRole("listitem")).toHaveCount(0);
+    await expect(screen.getByText("2 selected")).toHaveCount(0);
+    await markDemo.tap();
+    await expect(demo.getByRole("listitem")).toHaveCount(2);
+    await expect(screen.getByText("2 selected")).toBeVisible();
     const search = screen.getByRole("searchbox", "Search pull requests");
     await search.fill("#18");
     await expect(queue.getByRole("listitem")).toHaveCount(1);
+    await expect(screen.getByText("1 selected")).toBeVisible();
     await search.fill("");
     const hosts = screen.getByRole("combobox", "Pull request host");
     await hosts.tap();
     await screen.getByRole("option", "GitHub").tap();
-    await expect(queue.getByText("GitHub Handle stale sessions")).toBeVisible();
+    await expect(checkboxes).toHaveCount(0);
+    await expect(screen.getByText("1 selected")).toHaveCount(0);
+    await queue.getByRole("button", /GitHub Keep search filters/).tap();
+    await expect(screen.getByText("GitHub Keep search filters on reload")).toBeVisible();
+    await expect(
+      screen.getByText("Restore the saved filters when reopening search."),
+    ).toBeVisible();
+    expect(await browser.evaluate(() => location.pathname)).toBe("/code-review");
+    await screen.getByRole("button", "Code Review", { exact: true }).last().tap();
+    const writes = () =>
+      browser.evaluate(() => JSON.parse(sessionStorage.getItem("writes") ?? "[]"));
+    await selectPRs.tap();
+    await markDemo.tap();
+    await screen.getByRole("button", "Decline", { exact: true }).tap();
+    const decline = screen.getByRole("dialog", /Decline/);
+    await expect(decline.getByText("GitHub Handle stale sessions")).toBeVisible();
+    await browser.keyboard.press("Escape");
+    await expect(decline).toHaveCount(0);
+    await expect(screen.getByText("2 selected")).toBeVisible();
+    expect(await writes()).toEqual([]);
+    await screen.getByRole("button", "Approve", { exact: true }).tap();
+    const approve = screen.getByRole("dialog", /Approve/);
+    await approve.getByRole("button", "Approve", { exact: true }).tap();
+    await expect(approve.getByText(/The head moved while approving/)).toBeVisible();
+    await app.screenshot("batch-partial-failure");
+    await approve.getByRole("button", "Done").tap();
+    expect(await writes()).toMatchObject([
+      {
+        host: "github.com",
+        repository: "example/demo",
+        number: 17,
+        verdict: "approve",
+        expectedHeadSha: "b".repeat(40),
+        comments: [],
+      },
+      {
+        host: "github.com",
+        repository: "example/demo",
+        number: 18,
+        verdict: "approve",
+        expectedHeadSha: "c".repeat(40),
+        comments: [],
+      },
+    ]);
     await hosts.tap();
     await screen.getByRole("option", "Bitbucket").tap();
+    await selectPRs.tap();
+    await queue.getByRole("checkbox", "Select example/demo#18").tap();
+    await queue.getByRole("checkbox", "Select example/tools#19").tap();
+    await screen.getByRole("button", "Request changes", { exact: true }).tap();
+    const changes = screen.getByRole("dialog", /Request changes/);
+    const sendChanges = changes.getByRole("button", "Request changes", { exact: true });
+    await expect(sendChanges).toBeDisabled();
+    await changes.getByRole("textbox").fill("Please add a regression test.");
+    await app.screenshot("batch-request-changes");
+    await sendChanges.tap();
+    await expect(changes).toHaveCount(0);
+    expect((await writes()).slice(2)).toMatchObject([
+      {
+        host: "bitbucket.org",
+        repository: "example/demo",
+        number: 18,
+        verdict: "request-changes",
+        body: "Please add a regression test.",
+        comments: [],
+      },
+      {
+        host: "bitbucket.org",
+        repository: "example/tools",
+        number: 19,
+        verdict: "request-changes",
+        body: "Please add a regression test.",
+        comments: [],
+      },
+    ]);
+    const rebase = screen.getByRole("button", "Rebase onto main", { exact: true });
+    const confirmRebase = screen.getByRole("dialog", /Rebase onto main/);
+    const submitRebase = confirmRebase.getByRole("button", "Rebase onto main", { exact: true });
+    await expect(checkboxes).toHaveCount(0);
+    await selectPRs.tap();
+    await queue.getByRole("checkbox", "Select example/tools#19").tap();
+    await rebase.tap();
+    await expect(confirmRebase.getByRole("alert")).toBeVisible();
+    await expect(submitRebase).toBeDisabled();
+    await confirmRebase.getByRole("button", "Cancel").tap();
+    await screen.getByRole("button", "Clear selection").tap();
+    await expect(checkboxes).toHaveCount(0);
+    await selectPRs.tap();
+    await markDemo.tap();
+    await rebase.tap();
+    await expect(confirmRebase.getByText(/session-0 → main/)).toBeVisible();
+    await app.screenshot("batch-rebase");
+    await submitRebase.tap();
+    await expect(confirmRebase).toHaveCount(0);
+    expect((await writes()).slice(4)).toMatchObject([
+      {
+        host: "bitbucket.org",
+        number: 17,
+        action: "update-branch",
+        updateMethod: "rebase",
+        expectedHeadSha: "b".repeat(40),
+      },
+      {
+        host: "bitbucket.org",
+        number: 18,
+        action: "update-branch",
+        updateMethod: "rebase",
+        expectedHeadSha: "c".repeat(40),
+      },
+    ]);
     await queue.getByRole("button", /Handle stale sessions/).tap();
+    await expect(screen.getByText("Retry the request with the current session.")).toBeVisible();
+    const tabs = screen.getByRole("navigation", "Pull request tabs");
+    await expect(tabs.getByText("Timeline")).toBeVisible();
+    expect(await browser.evaluate(() => sessionStorage.getItem("review"))).toBe(null);
     await app.screenshot("start-review");
+    await tabs.getByText("Code", { exact: true }).tap();
+    await screen.getByRole("button", "Expand diff", { exact: true }).tap();
+    await expect(screen.getByRole("button", "Collapse diff", { exact: true })).toBeVisible();
+    expect(await browser.evaluate(() => location.pathname)).toBe("/code-review");
+    await app.screenshot("review-code");
     await screen.getByRole("button", "Run review").tap();
     await screen.getByRole("button", "Edit draft").tap();
     const comment = "Refresh the expired session before the retry to avoid a second 401.";
     await screen.getByRole("textbox", "Draft comment").fill(comment);
+    await screen.getByRole("button", "Open agent thread").tap();
+    const agent = screen.getByRole("region", "Review agent");
+    await expect(agent).toBeVisible();
+    await expect(agent.getByText(/Check whether user sessions/)).toBeVisible();
+    await expect(
+      screen.getByRole("navigation", "Threads").getByText("Review example/demo#17"),
+    ).toHaveCount(0);
+    expect(await browser.evaluate(() => location.pathname)).toBe("/code-review");
+    await app.screenshot("embedded-agent");
+    await screen.getByRole("button", "Open pull request").tap();
+    await expect(screen.getByText("session.ts", { exact: true })).toBeVisible();
+    await screen.getByRole("button", "1 draft").tap();
     await screen.getByRole("button", "Save draft").tap();
     await expect(screen.getByText(comment)).toBeVisible();
     await app.screenshot("inline-draft");
@@ -275,10 +546,16 @@ test(
     expect(sent.linked).toBe("https://bitbucket.org/example/demo/pull-requests/17");
     expect(sent.instructions).toContain("$review");
     expect(sent.instructions).toContain(instructions);
-    await t3.open("/code-review");
-    await expect(
-      screen.getByRole("region", "Drafts ready").getByText("Handle stale sessions"),
-    ).toBeVisible();
+    await t3.open("/mission-control");
+    const reviews = screen.getByRole("region", "Reviews");
+    await expect(reviews.getByText("Drafts ready")).toBeVisible();
+    await expect(screen.getByText("Review example/demo#17", { exact: true })).toHaveCount(0);
+    await app.screenshot("control-plane-reviews");
+    await reviews.getByRole("link", /Handle stale sessions/).tap();
+    await expect(screen.getByText(comment)).toBeVisible();
+    expect(await browser.evaluate(() => location.pathname)).toBe("/code-review");
+    await screen.getByRole("button", "Code Review", { exact: true }).last().tap();
+    await expect(demo.getByText("· Drafts ready")).toBeVisible();
     await screen.getByRole("button", "1 draft").tap();
     await screen.getByRole("button", "Preview post (1)").tap();
     await expect(screen.getByText(comment)).toBeVisible();
@@ -296,5 +573,65 @@ test(
       expectedHeadSha: "b".repeat(40),
       comments: [{ path: "session.ts", body: comment, position: { newLine: 2 } }],
     });
+    await screen.getByRole("button", "Code Review", { exact: true }).last().tap();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("batch", "true");
+      return null;
+    });
+    await selectPRs.tap();
+    await queue.getByRole("checkbox", "Select example/demo#18").tap();
+    await queue.getByRole("checkbox", "Select example/tools#19").tap();
+    await screen.getByRole("button", "Run reviews (2)").tap();
+    await expect(screen.getByRole("status", "Review agent")).toHaveCount(0);
+    await expect(queue.getByText("· Reviewing")).toHaveCount(2);
+    await expect(demo.getByRole("listitem")).toHaveCount(2);
+    await expect(demo.getByText("· Posted")).toBeVisible();
+    const ids = await browser.evaluate(() =>
+      Object.keys(sessionStorage)
+        .filter((key) => key.startsWith("batch:"))
+        .map((key) => key.slice("batch:".length)),
+    );
+    expect(ids).toHaveLength(2);
+    await expect(checkboxes).toHaveCount(0);
+    await selectPRs.tap();
+    await queue.getByRole("checkbox", "Select example/demo#18").tap();
+    await queue.getByRole("checkbox", "Select example/tools#19").tap();
+    await app.screenshot("batch-stop");
+    await screen.getByRole("button", "Stop reviews (2)").tap();
+    await expect(screen.getByRole("status", "Review agent")).toHaveCount(0);
+    await expect(screen.getByText("2 selected")).toHaveCount(0);
+    const stops = await browser.evaluate(() => JSON.parse(sessionStorage.getItem("stops") ?? "[]"));
+    expect(stops).toHaveLength(2);
+    expect(
+      stops
+        .map(({ threadId, runId }: { threadId: string; runId: string }) => [threadId, runId])
+        .sort(),
+    ).toEqual(ids.map((threadId) => [threadId, "run-" + threadId]).sort());
+    await selectPRs.tap();
+    await queue.getByRole("checkbox", "Select example/demo#18").tap();
+    await queue.getByRole("checkbox", "Select example/tools#19").tap();
+    await screen.getByRole("button", "Decline", { exact: true }).tap();
+    await decline.getByRole("button", "Decline", { exact: true }).tap();
+    await expect(decline).toHaveCount(0);
+    await t3.open("/mission-control");
+    await expect(reviews.getByRole("group", "example/demo").getByRole("link")).toHaveCount(2);
+    await expect(reviews.getByRole("group", "example/tools").getByRole("link")).toHaveCount(1);
+    await app.screenshot("reviews-by-repo");
+    expect((await writes()).slice(6)).toMatchObject([
+      {
+        host: "bitbucket.org",
+        repository: "example/demo",
+        number: 18,
+        action: "close",
+        expectedHeadSha: "c".repeat(40),
+      },
+      {
+        host: "bitbucket.org",
+        repository: "example/tools",
+        number: 19,
+        action: "close",
+        expectedHeadSha: "b".repeat(40),
+      },
+    ]);
   },
 );

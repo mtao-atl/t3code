@@ -10,7 +10,9 @@ import type {
 } from "@t3tools/contracts/pullRequest";
 import { useState } from "react";
 
+import { isElectron } from "~/env";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
+import { isTerminalFocused } from "~/lib/terminalFocus";
 import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
@@ -26,6 +28,18 @@ import {
   resolveDisplayedPullRequestDetail,
   samePullRequestReadExceptStamps,
 } from "./pullRequestDetail.logic";
+
+export function getPullRequestPageShortcutContext() {
+  return {
+    terminalFocus: isTerminalFocused(),
+    terminalOpen: false,
+    previewFocus: false,
+    previewOpen: false,
+    modelPickerOpen: false,
+    isWeb: !isElectron,
+    isDesktop: isElectron,
+  };
+}
 
 // Query atoms key on JSON order, so the panel and the row prefetch must build the ref here.
 export function pullRequestPanelReference(target: {

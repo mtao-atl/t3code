@@ -3,6 +3,7 @@ import { GalleryHorizontalIcon } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   isRecentThreadSwitcherOpen,
   openRecentMainChats,
@@ -18,15 +19,21 @@ export function RecentMainChatsButton() {
     isRecentThreadSwitcherOpen,
   );
   return (
-    <Button
-      size="compact"
-      variant="outline"
-      aria-haspopup="listbox"
-      aria-expanded={open}
-      onClick={openRecentMainChats}
+    <SharedTooltipTrigger
+      label={gt`Recent chats`}
+      side="bottom"
+      render={
+        <Button
+          size="icon-sm"
+          variant="ghost-muted"
+          aria-label={gt`Recent chats`}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          onClick={openRecentMainChats}
+        />
+      }
     >
       <GalleryHorizontalIcon />
-      <span className="max-sm:sr-only">{gt`Recent chats`}</span>
-    </Button>
+    </SharedTooltipTrigger>
   );
 }

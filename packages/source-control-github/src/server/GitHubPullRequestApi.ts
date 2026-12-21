@@ -3823,7 +3823,7 @@ export const make = Effect.gen(function* () {
           return yield* client
             .UpdatePullRequestBranch({
               pullRequestId: state.id,
-              expectedHeadOid: state.headRefOid,
+              expectedHeadOid: input.expectedHeadSha ?? state.headRefOid,
               updateMethod: input.updateMethod === "rebase" ? "REBASE" : "MERGE",
             })
             .pipe(

@@ -2299,6 +2299,25 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect(
+    "pins a branch rebase to the reviewed head even if the action query sees a newer commit",
+    () =>
+      Effect.gen(function* () {
+        route(["query PullRequestActionState", actionState()]);
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        yield* cli.runPullRequestAction({
+          ...pullRequestInput,
+          action: "update-branch",
+          updateMethod: "rebase",
+          expectedHeadSha: "reviewed",
+        });
+        expect(variablesOf("updatePullRequestBranch(")).toEqual([
+          { pullRequestId: "PR_7", updateMethod: "REBASE", expectedHeadOid: "reviewed" },
+        ]);
+        expect(variablesOf("mergePullRequest(")).toEqual([]);
+      }),
+  );
+
   it.effect("omits cloud branch fields from GitHub Enterprise detail and write queries", () =>
     Effect.gen(function* () {
       route(

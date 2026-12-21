@@ -1,17 +1,20 @@
 import { afterEach, assert, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";
 
 const mockedRequest = vi.fn<BitbucketApi.BitbucketApi["Service"]["request"]>();
+const rebaseBranch = vi.fn<BitbucketApi.BitbucketApi["Service"]["rebaseBranch"]>();
 
 const layer = it.layer(
   BitbucketPullRequestApi.layer.pipe(
     Layer.provide(
       Layer.mock(BitbucketApi.BitbucketApi)({
         request: mockedRequest,
+        rebaseBranch,
       }),
     ),
   ),
@@ -75,9 +78,60 @@ function filterOfCall(index: number): string | null {
 
 afterEach(() => {
   mockedRequest.mockReset();
+  rebaseBranch.mockReset();
 });
 
 layer("BitbucketPullRequestApi.layer", (it) => {
+  it.effect(
+    "only rebases a matching open head targeting main and never falls through to decline",
+    () =>
+      Effect.gen(function* () {
+        const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+        const repository = "acme/web";
+        const hash = "c".repeat(40);
+        const source = {
+          branch: { name: "feature" },
+          repository: { full_name: repository },
+          commit: { hash },
+        };
+        const input = {
+          repository,
+          number: 7,
+          action: "update-branch",
+          expectedHeadSha: hash,
+        } as const;
+        rebaseBranch.mockReturnValue(Effect.void);
+        assert.isTrue(Result.isFailure(yield* Effect.result(api.runAction(input))));
+        for (const override of [
+          { state: "DECLINED" },
+          { destination: { branch: { name: "develop" } } },
+          { source: { ...source, repository: { full_name: "other/web" } } },
+          { source: { ...source, commit: { hash: "a".repeat(40) } } },
+          { source: { ...source, branch: { name: "main" } } },
+          {},
+        ]) {
+          mockedRequest.mockReturnValueOnce(
+            Effect.succeed(
+              response(
+                pullRequestJson({
+                  source,
+                  destination: { branch: { name: "main" } },
+                  ...override,
+                }),
+              ),
+            ),
+          );
+          const result = yield* Effect.result(api.runAction({ ...input, updateMethod: "rebase" }));
+          expect(Result.isSuccess(result)).toBe(Object.keys(override).length === 0);
+        }
+        expect(rebaseBranch).toHaveBeenCalledExactlyOnceWith({
+          repository,
+          headSha: hash,
+          headBranch: "feature",
+        });
+        expect(mockedRequest.mock.calls.every(([call]) => call.method === "GET")).toBe(true);
+      }),
+  );
   it.effect("follows the cursor Bitbucket sends rather than counting offsets", () =>
     Effect.gen(function* () {
       const next = "https://api.bitbucket.org/2.0/repositories/acme/web/pullrequests?page=2";

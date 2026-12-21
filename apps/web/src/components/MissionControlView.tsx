@@ -8,12 +8,14 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
+import { groupBy } from "effect/Array";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpIcon,
   ChartNoAxesGanttIcon,
   ChevronDownIcon,
+  FoldersIcon,
   GitForkIcon,
   InboxIcon,
   LayoutGridIcon,
@@ -43,6 +45,8 @@ import { MissionSideChats, type MissionPanel } from "./MissionControlThreadPane"
 import { missionShortcutAllowed, useMissionNavigation } from "./missionControlNavigation";
 import { MissionControlTimeline } from "./MissionControlTimeline";
 import { ProjectFavicon } from "./ProjectFavicon";
+import { useReviewRuns, useReviewSessions } from "./codeReview/useReviewRuns";
+import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { resolveThreadStatusPill, useThreadJumpHintsVisible } from "./Sidebar.logic";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import {
@@ -65,6 +69,7 @@ import { InputGroup, InputGroupAddon } from "./ui/input-group";
 import { Kbd } from "./ui/kbd";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { SidebarInset } from "./ui/sidebar";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Textarea } from "./ui/textarea";
 import { toastManager } from "./ui/toast";
 
@@ -243,19 +248,42 @@ function ProjectPicker({
     project: p,
   }));
   const all = gt`All projects`;
+  const scope = items.find((item) => item.value === value);
   return (
     <Select
       items={allowAll ? [{ value: ALL_PROJECTS, label: all }, ...items] : items}
       value={value ?? (allowAll ? ALL_PROJECTS : null)}
       onValueChange={(key) => onChange(key === ALL_PROJECTS ? null : key)}
     >
-      <SelectTrigger
-        aria-label={allowAll ? gt`Select a project` : gt`Project`}
-        size="compact"
-        className="w-auto min-w-0 max-w-full"
-      >
-        <SelectValue placeholder={gt`Select a project`} />
-      </SelectTrigger>
+      {allowAll ? (
+        <SharedTooltipTrigger
+          label={scope?.label ?? all}
+          side="bottom"
+          render={
+            <SelectTrigger
+              aria-label={gt`Select a project`}
+              aria-description={scope?.label ?? all}
+              variant="ghost"
+              size="compact"
+              icon={
+                scope ? (
+                  <ProjectFavicon project={scope.project} className="size-4" />
+                ) : (
+                  <FoldersIcon className="size-4" />
+                )
+              }
+            />
+          }
+        />
+      ) : (
+        <SelectTrigger
+          aria-label={gt`Project`}
+          size="compact"
+          className="w-auto min-w-0 max-w-full"
+        >
+          <SelectValue placeholder={gt`Select a project`} />
+        </SelectTrigger>
+      )}
       <SelectPopup align={allowAll ? "end" : "start"} className="max-w-[min(22rem,80vw)]">
         {allowAll && <SelectItem value={ALL_PROJECTS}>{all}</SelectItem>}
         {items.map(({ value: key, label, project }) => (
@@ -580,10 +608,76 @@ function Section({
   );
 }
 
+function Reviews({ projects }: { projects: readonly Project[] }) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useAtom(reviewsOpenAtom);
+  const sessions = useReviewSessions().filter(({ entry }) =>
+    projects.some((p) => p.id === entry.projectId && p.environmentId === entry.environmentId),
+  );
+  const { runFor, statusFor } = useReviewRuns(expanded ? sessions.map(({ entry }) => entry) : []);
+  if (!sessions.length) return null;
+  return (
+    <Section
+      label={gt`Reviews`}
+      count={sessions.length}
+      expanded={expanded}
+      toggle={() => setExpanded(!expanded)}
+    >
+      {Object.values(
+        groupBy(sessions, ({ entry }) => entry.host + "/" + entry.repository.toLowerCase()),
+      ).map((group) => {
+        const { host, repository } = group[0].entry;
+        return (
+          <div role="group" aria-label={repository} key={host + "/" + repository} className="pb-2">
+            <h3 className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
+              <PullRequestGlyph.pullRequest className="size-3.5 shrink-0" />
+              {repository}
+              <span className="tabular-nums">{group.length}</span>
+            </h3>
+            <ul className="divide-y divide-border/60">
+              {group.map(({ entry, threadId }) => {
+                const run = runFor(entry);
+                const working = run?.status === "running" || run?.status === "starting";
+                const status = statusFor(entry, run);
+                return (
+                  <li key={threadId}>
+                    <Link
+                      to="/code-review"
+                      search={{ reviewSession: threadId }}
+                      className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-accent/50"
+                    >
+                      <span className="shrink-0 ps-5 text-xs tabular-nums text-muted-foreground">
+                        #{entry.number}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                        {entry.title}
+                      </span>
+                      <span
+                        className={cn(
+                          "text-xs text-muted-foreground",
+                          working && "text-info-foreground",
+                          run?.status === "failed" && "text-destructive-foreground",
+                        )}
+                      >
+                        {status}
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
+    </Section>
+  );
+}
+
 // The inbox unmounts while a thread is open. Remember the view to return to in this window.
 const timelineAtom = Atom.make(false).pipe(Atom.keepAlive);
 const filterKeyAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
 const workingOpenAtom = Atom.make(true).pipe(Atom.keepAlive);
+const reviewsOpenAtom = Atom.make(true).pipe(Atom.keepAlive);
 const unreadOpenAtom = Atom.make(true).pipe(Atom.keepAlive);
 const recentOpenAtom = Atom.make(true).pipe(Atom.keepAlive);
 const olderExpandedAtom = Atom.make(false).pipe(Atom.keepAlive);
@@ -726,35 +820,44 @@ export function MissionControlView() {
           data-workspace-titlebar-controls
           className="flex min-w-0 items-center gap-1 [-webkit-app-region:no-drag] @max-xl/control:flex-1"
         >
-          <div className="flex items-center">
-            <Button
-              size="compact"
-              variant={timeline ? "ghost-muted" : "outline"}
-              aria-pressed={!timeline}
-              onClick={() => setTimeline(false)}
-            >
-              <InboxIcon />
-              <span className="@max-2xl/control:sr-only">{gt`Inbox`}</span>
-              {attention.length > 0 && (
-                <span className="rounded bg-warning-surface px-1 text-warning-foreground">
-                  <span className="sr-only">{gt`Needs you`}</span>
-                  {attention.length}
-                </span>
-              )}
-            </Button>
-            <Button
-              size="compact"
-              variant={timeline ? "outline" : "ghost-muted"}
-              aria-pressed={timeline}
-              onClick={() => {
-                setCreating(false);
-                setTimeline(true);
-              }}
-            >
-              <ChartNoAxesGanttIcon />
-              <span className="@max-2xl/control:sr-only">{gt`Timeline`}</span>
-            </Button>
-          </div>
+          <SharedTooltipTrigger
+            label={
+              attention.length ? `${gt`Inbox`} · ${gt`Needs you`} (${attention.length})` : gt`Inbox`
+            }
+            side="bottom"
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                aria-label={gt`Inbox`}
+                aria-pressed={!timeline}
+                onClick={() => setTimeline(false)}
+              />
+            }
+          >
+            <InboxIcon className={timeline ? undefined : "text-primary"} />
+            {attention.length > 0 && (
+              <span className="absolute end-0.5 top-0.5 size-1.5 rounded-full bg-warning-foreground" />
+            )}
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            label={gt`Timeline`}
+            side="bottom"
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                aria-label={gt`Timeline`}
+                aria-pressed={timeline}
+                onClick={() => {
+                  setCreating(false);
+                  setTimeline(true);
+                }}
+              />
+            }
+          >
+            <ChartNoAxesGanttIcon className={timeline ? "text-primary" : undefined} />
+          </SharedTooltipTrigger>
           <RecentMainChatsButton />
           {activeFilter && (
             <Button size="icon-xs" variant="ghost-muted" onClick={() => onFilter(null)}>
@@ -836,6 +939,7 @@ export function MissionControlView() {
                 <p className="px-2 pb-2 text-sm text-muted-foreground">{gt`No active threads`}</p>
               )}
             </Section>
+            <Reviews projects={data.scopedProjects} />
             {unread.length > 0 && (
               <Section
                 label={gt`Unread results`}

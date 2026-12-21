@@ -14,6 +14,7 @@ import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   movedThreadCopyKeys,
+  REVIEW_SESSION_PREFIX,
   resolveListedAncestorThreadRef,
 } from "@t3tools/client-runtime/state/threads";
 import {
@@ -151,7 +152,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   const openableThreads = () => {
     const active = registry
       .get(environmentThreadShells.visibleThreadShellsAtom)
-      .filter((t) => t.archivedAt === null);
+      .filter((t) => t.archivedAt === null && !t.id.startsWith(REVIEW_SESSION_PREFIX));
     const moved = movedThreadCopyKeys(active);
     return {
       active,

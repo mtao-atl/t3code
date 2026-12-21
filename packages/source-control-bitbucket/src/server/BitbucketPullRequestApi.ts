@@ -16,6 +16,7 @@ import type {
   PullRequestListState,
   PullRequestMergeMethod,
   PullRequestMergeability,
+  PullRequestUpdateMethod,
   PullRequestReviewCommentDraft,
   PullRequestReviewPosition,
   PullRequestReviewThread,
@@ -119,6 +120,17 @@ export type BitbucketPullRequestApiError =
   | BitbucketViewerUnavailableError
   | BitbucketRepositoryUnsupportedError
   | BitbucketDiffCommitError;
+
+export function canRebaseOntoMain(pr: BitbucketPullRequest, repository: string) {
+  return (
+    pr.state === "open" &&
+    pr.baseBranch === "main" &&
+    pr.headBranch !== "main" &&
+    pr.headRepositoryNameWithOwner?.toLowerCase() === repository.toLowerCase() &&
+    pr.headSha !== null &&
+    /^[a-f0-9]{40}$/u.test(pr.headSha)
+  );
+}
 
 function isRepositoryPermissionUnavailableError(error: BitbucketPullRequestApiError): boolean {
   return (
@@ -294,6 +306,8 @@ export class BitbucketPullRequestApi extends Context.Service<
       readonly number: number;
       readonly action: PullRequestAction;
       readonly mergeMethod?: PullRequestMergeMethod;
+      readonly updateMethod?: PullRequestUpdateMethod;
+      readonly expectedHeadSha?: string;
     }) => Effect.Effect<BitbucketPullRequest | void, BitbucketPullRequestApiError>;
 
     readonly updateChangeRequest: (input: {
@@ -1083,6 +1097,29 @@ export const make = Effect.gen(function* () {
     runAction: Effect.fn("BitbucketPullRequestApi.runAction")(function (input) {
       return withRepository(input.repository, (path) => {
         const pullRequest = `${path}/pullrequests/${input.number}`;
+        if (input.action === "update-branch" && input.updateMethod === "rebase") {
+          return readPage({
+            operation: "getPullRequest",
+            url: pullRequest,
+            decode: decodePullRequestJson,
+          }).pipe(
+            Effect.flatMap((pr) => {
+              if (
+                !canRebaseOntoMain(pr, input.repository) ||
+                pr.number !== input.number ||
+                !pr.headSha ||
+                pr.headSha !== input.expectedHeadSha
+              ) {
+                return Effect.fail(new BitbucketApi.BitbucketRebaseError({ step: "verify" }));
+              }
+              return bitbucket.rebaseBranch({
+                repository: input.repository,
+                headBranch: pr.headBranch,
+                headSha: pr.headSha,
+              });
+            }),
+          );
+        }
         // Both reply with the pull request; a merge that runs long replies with a task instead.
         const reply = Effect.map((response: { readonly body: string }) => {
           const decoded = decodePullRequestJson(response.body);
@@ -1097,7 +1134,9 @@ export const make = Effect.gen(function* () {
             })
             .pipe(reply);
         }
-        return bitbucket.request({ method: "POST", url: `${pullRequest}/decline` }).pipe(reply);
+        if (input.action === "close")
+          return bitbucket.request({ method: "POST", url: `${pullRequest}/decline` }).pipe(reply);
+        return Effect.fail(new BitbucketApi.BitbucketRebaseError({ step: "verify" }));
       });
     }),
 

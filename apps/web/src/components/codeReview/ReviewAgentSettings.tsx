@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { BotIcon } from "lucide-react";
+import { BotIcon, Settings2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -16,6 +16,7 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { Textarea } from "../ui/textarea";
+import { ReviewActionButton } from "./ReviewActionButton";
 
 const DEFAULT_INSTRUCTIONS =
   "Focus on correctness, regressions and missing test coverage. Check existing discussions before raising a finding. Explain how to reproduce each issue, its impact and the smallest useful fix. Skip style preferences and speculative issues.";
@@ -24,18 +25,22 @@ export function useReviewInstructions() {
   return useLocalStorage("t3code:code-review:instructions:v1", DEFAULT_INSTRUCTIONS, Schema.String);
 }
 
-export function ReviewAgentSettings() {
+export function ReviewAgentSettings({ iconOnly = false }: { iconOnly?: boolean }) {
   const gt = useGT();
   const [instructions, save] = useReviewInstructions();
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <Dialog open={draft !== null} onOpenChange={(open) => setDraft(open ? instructions : null)}>
-      <DialogTrigger
-        render={<Button variant="outline" size="compact" aria-label={gt`Edit review agent`} />}
-      >
-        <BotIcon />
-        <span className="@max-lg/review:sr-only">{gt`Edit review agent`}</span>
-      </DialogTrigger>
+      {iconOnly ? (
+        <DialogTrigger render={<ReviewActionButton label={gt`Edit review agent`} />}>
+          <Settings2Icon />
+        </DialogTrigger>
+      ) : (
+        <DialogTrigger render={<Button variant="outline" size="compact" />}>
+          <BotIcon />
+          {gt`Edit review agent`}
+        </DialogTrigger>
+      )}
       <DialogPopup>
         <DialogHeader>
           <DialogTitle>{gt`Edit review agent`}</DialogTitle>

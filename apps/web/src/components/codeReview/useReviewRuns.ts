@@ -1,6 +1,7 @@
 import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import { REVIEW_SESSION_PREFIX } from "@t3tools/client-runtime/state/threads";
 import {
   createEnvironmentRpcQueryAtomFamily,
   isAtomCommandInterrupted,
@@ -12,21 +13,21 @@ import {
   EnvironmentId,
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
+  PullRequestListEntry,
   ThreadId,
   clampManagedRuntimeMode,
-  isRuntimeModeAbove,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import type * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
-import { msg, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { useContext } from "react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
-import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
+import { newMessageId, randomUUID } from "~/lib/utils";
 import {
   providerInstanceEntriesFor,
   resolveProjectDefaultProviderModelSelection,
@@ -38,6 +39,7 @@ import { serverEnvironment } from "~/state/server";
 import { environmentThreadShells, threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { DEFAULT_INTERACTION_MODE } from "~/types";
+import { isReviewPosted } from "./ReviewDrafts";
 import { resolveCompatibleRuntimeMode } from "../chat/runtimeModeConfig";
 import {
   reviewKey,
@@ -49,8 +51,8 @@ import {
   type ReviewRun,
 } from "./reviewRun";
 
-// Keep conversation text and the submitted review on the environment. The
-// browser needs only these references to find the run after a reload.
+// Keep conversation text and review output on the environment. Save just the list
+// row alongside the handle so Control Plane can reopen a PR outside the first page.
 const storageKey = "t3code:review-runs:v1";
 const Handle = Schema.Struct({
   environmentId: EnvironmentId,
@@ -58,7 +60,26 @@ const Handle = Schema.Struct({
   messageId: MessageId,
   startedAt: Schema.Number,
 });
-const Handles = Schema.Record(Schema.String, Handle);
+const Handles = Schema.Record(
+  Schema.String,
+  Schema.Struct({
+    ...Handle.fields,
+    entry: Schema.optional(PullRequestListEntry),
+  }),
+);
+
+export function useReviewSessions() {
+  const [handles] = useLocalStorage(storageKey, {}, Handles);
+  return Object.entries(handles)
+    .flatMap(([key, handle]) => {
+      if (!handle.entry) return [];
+      const entry = { ...handle.entry, environmentId: handle.environmentId };
+      return reviewKey(entry) === key && reviewTarget(entry)
+        ? [{ entry, threadId: handle.threadId, startedAt: handle.startedAt }]
+        : [];
+    })
+    .sort((a, b) => b.startedAt - a.startedAt);
+}
 const startingAtom = Atom.make<ReadonlyMap<string, ReviewRun>>(new Map()).pipe(Atom.keepAlive);
 
 // Only load the runs slice for PRs with a recorded review. A shell transition
@@ -136,6 +157,7 @@ const reviewsAtom = Atom.family((serialized: string) => {
 });
 
 export function useReviewRuns(entries: readonly ReviewEntry[]) {
+  const gt = useGT();
   const m = useMessages();
   const registry = useContext(RegistryContext);
   const [handles] = useLocalStorage(storageKey, {}, Handles);
@@ -144,7 +166,10 @@ export function useReviewRuns(entries: readonly ReviewEntry[]) {
   for (const entry of entries) {
     const key = reviewKey(entry);
     const handle = handles[key];
-    if (handle?.environmentId === entry.environmentId) visible[key] = handle;
+    if (handle?.environmentId === entry.environmentId) {
+      const { environmentId, threadId, messageId, startedAt } = handle;
+      visible[key] = { environmentId, threadId, messageId, startedAt };
+    }
   }
   const reviews = useAtomValue(reviewsAtom(JSON.stringify(visible)));
   const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
@@ -167,6 +192,15 @@ export function useReviewRuns(entries: readonly ReviewEntry[]) {
       ? formatEnvironmentQueryError(row.cause, m)
       : m(msg("The agent did not return a valid review. Open its thread for details."));
     return { ...row, error };
+  }
+
+  function statusFor(entry: ReviewEntry, run: ReviewRun | undefined) {
+    if (!run) return gt`Needs review`;
+    if (run.status === "starting" || run.status === "running") return gt`Reviewing`;
+    if (run.status === "stopped") return gt`Stopped`;
+    if (!run.result) return gt`Review failed`;
+    if (!run.result.findings.length) return gt`Completed`;
+    return isReviewPosted(entry, run.threadRef.threadId) ? gt`Posted` : gt`Drafts ready`;
   }
 
   async function start(entry: ReviewEntry, instructions: string) {
@@ -206,15 +240,11 @@ export function useReviewRuns(entries: readonly ReviewEntry[]) {
       throw new Error(m(msg("No provider available")));
     }
     const { mode, modes } = resolveCompatibleRuntimeMode(
-      "approval-required",
+      "auto",
       provider.snapshot.supportedRuntimeModes,
     );
     const runtimeMode = clampManagedRuntimeMode(config.managedPolicy, mode, modes);
-    if (
-      !runtimeMode ||
-      runtimeMode === "full-access" ||
-      isRuntimeModeAbove(runtimeMode, defaults.defaultRuntimeMode)
-    ) {
+    if (!runtimeMode || runtimeMode === "full-access") {
       throw new Error(
         m(msg("This provider cannot run a review with the permitted access settings.")),
       );
@@ -222,7 +252,7 @@ export function useReviewRuns(entries: readonly ReviewEntry[]) {
 
     const handle = {
       environmentId,
-      threadId: newThreadId(),
+      threadId: ThreadId.make(REVIEW_SESSION_PREFIX + randomUUID()),
       messageId: newMessageId(),
       startedAt: Date.now(),
     };
@@ -282,7 +312,7 @@ export function useReviewRuns(entries: readonly ReviewEntry[]) {
       }
       writeLocalStorageValue(
         storageKey,
-        (previous) => ({ ...previous, [key]: handle }),
+        (previous) => ({ ...previous, [key]: { ...handle, entry } }),
         {},
         Handles,
         { keepRejected: true },
@@ -304,5 +334,5 @@ export function useReviewRuns(entries: readonly ReviewEntry[]) {
     const result = await interrupt({ environmentId, input: { threadId, runId: run.runId } });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
   }
-  return { runFor, start, stop };
+  return { runFor, statusFor, start, stop };
 }

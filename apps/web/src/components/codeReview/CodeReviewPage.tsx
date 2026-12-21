@@ -7,44 +7,74 @@ import {
 } from "@t3tools/client-runtime/pull-request-list-merge";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestListInput } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
+import { groupBy } from "effect/Array";
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
   BotIcon,
   CheckIcon,
+  CircleAlertIcon,
   ChevronDownIcon,
+  ListChecksIcon,
   MessageSquareIcon,
+  MinusIcon,
   PlayIcon,
   RefreshCwIcon,
   SearchIcon,
   SquareIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { Activity, lazy, Suspense, useEffect, useState } from "react";
 
 import { isElectron } from "~/env";
+import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
+import { observeIntersection } from "~/lib/observeIntersection";
+import { useServerConfigs } from "~/state/entities";
+import { useEnvironmentQuery } from "~/state/query";
+import { trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { pullRequestEnvironment, usePullRequestHostList } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { buildThreadRouteParams } from "~/threadRoutes";
+import { ComposerHandleContext } from "~/composerHandleContext";
+import ChatView from "../ChatView";
+import { BackgroundThreadContext } from "../chat/backgroundThread";
+import { missionShortcutAllowed } from "../missionControlNavigation";
 import { RelativeTime } from "../RelativeTime";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import {
+  loadPullRequestDetailPanel,
+  preloadPullRequestDetailPanel,
+} from "../chat/rightPanelSurfacePreload";
+import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
+import { pullRequestChecksState } from "../pullRequest/pullRequestPresentation";
+import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
+import {
+  getPullRequestPageShortcutContext,
+  pullRequestRefKey,
+  pullRequestPanelReference,
+} from "../pullRequest/usePullRequestDetail";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { usePullRequestScope } from "../pullRequest/usePullRequestListView";
+import { Checkbox } from "../ui/checkbox";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon } from "../ui/input-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { ReviewActionButton } from "./ReviewActionButton";
 import { ReviewAgentSettings, useReviewInstructions } from "./ReviewAgentSettings";
+import { ReviewBatchActions } from "./ReviewBatchActions";
 import { isReviewPosted, ReviewDrafts } from "./ReviewDrafts";
 import { reviewKey, type ReviewEntry, type ReviewRun } from "./reviewRun";
 import { useReviewRuns } from "./useReviewRuns";
 
+const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const PAGE_SIZE = 25;
 const MAX_PAGE_SIZE = 500;
 const search = { involvement: "reviewing", state: "open" } as const;
@@ -157,23 +187,18 @@ function useReviewQueue(host: string) {
   };
 }
 
-function reviewStage(
-  entry: ReviewEntry,
-  run: ReviewRun | undefined,
-): "new" | "running" | "ready" | "completed" | "posted" {
-  if (run?.status === "starting" || run?.status === "running") return "running";
-  if (!run?.result) return "new";
-  if (!run.result.findings.length) return "completed";
-  return isReviewPosted(entry, run.threadRef.threadId) ? "posted" : "ready";
-}
-
-function ReviewMeta({ entry }: { entry: ReviewEntry }) {
+function ReviewMeta({ entry, status }: { entry: ReviewEntry; status?: string }) {
   const { Icon } = getSourceControlPresentationForKind(entry.provider);
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-      <Icon className="size-3.5 shrink-0" />
-      <span className="truncate">{entry.repository}</span>
+      {!status && (
+        <>
+          <Icon className="size-3.5 shrink-0" />
+          <span className="truncate">{entry.repository}</span>
+        </>
+      )}
       <span>#{entry.number}</span>
+      {status && <span className="shrink-0 text-foreground/80">· {status}</span>}
       {entry.author && (
         <span className="max-w-40 truncate @max-lg/review:hidden">
           · {entry.author.name || entry.author.login}
@@ -186,120 +211,436 @@ function ReviewMeta({ entry }: { entry: ReviewEntry }) {
   );
 }
 
+function DraftButton({ count, onClick }: { count: number; onClick: () => void }) {
+  const gt = useGT();
+  return (
+    <ReviewActionButton
+      onClick={onClick}
+      label={
+        count === 0
+          ? gt`Review notes`
+          : gt`${plural({ count }, { one: part`${{ count }} draft`, other: part`${{ count }} drafts` })}`
+      }
+    >
+      <MessageSquareIcon />
+    </ReviewActionButton>
+  );
+}
+
 function ReviewDetail({
   entry,
   run,
-  start,
+  showReview,
+  back,
+  start: launch,
   stop,
+  refreshQueue,
 }: {
   entry: ReviewEntry;
   run: ReviewRun | undefined;
+  showReview: boolean;
+  back: () => void;
   start: () => void;
   stop: (run: ReviewRun) => void;
+  refreshQueue: () => void;
 }) {
   const gt = useGT();
   const running = run?.status === "starting" || run?.status === "running";
+  const [view, setView] = useState<"pr" | "review" | "agent">(showReview ? "review" : "pr");
+  const viewingDrafts = view === "review" && !!run?.result;
+  const viewingAgent = !!run && (view === "agent" || (view === "review" && !run.result));
+  function start() {
+    setView("review");
+    launch();
+  }
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
-      <div className="flex flex-col gap-2 border-b pb-5">
-        <ReviewMeta entry={entry} />
-        <h2 className="text-xl font-semibold wrap-anywhere" dir="auto">
-          {entry.title}
-        </h2>
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <code className="min-w-0 truncate text-muted-foreground">
-            {entry.headBranch} → {entry.baseBranch}
-          </code>
-          <Link
-            className="hover:underline"
-            to="/pull-requests"
-            search={{
-              ...search,
-              selectedUrl: entry.url,
-              repository: entry.repository,
-              number: entry.number,
-              selectedHost: entry.host,
-              selectedProjectId: entry.projectId,
-              selectedEnvironmentId: entry.environmentId,
-            }}
-          >{gt`Open pull request`}</Link>
-          {run && run.status !== "starting" && (
-            <Link
-              className="inline-flex items-center gap-1 text-info-foreground hover:underline"
-              to="/$environmentId/$threadId"
-              params={buildThreadRouteParams(run.threadRef)}
+    <>
+      <WorkspacePageHeader electron={isElectron} className="border-b">
+        <Button
+          size="compact"
+          variant="ghost"
+          className="[-webkit-app-region:no-drag]"
+          onClick={back}
+        >
+          <ArrowLeftIcon />
+          {gt`Code Review`}
+        </Button>
+        <div
+          data-workspace-titlebar-controls
+          className="ms-auto flex min-w-0 items-center gap-2 [-webkit-app-region:no-drag]"
+        >
+          {run && (
+            <>
+              <span className="max-w-52 truncate text-xs text-muted-foreground @max-xl/review:hidden">
+                {entry.repository} #{entry.number}
+              </span>
+              <ReviewActionButton
+                label={gt`Open pull request`}
+                aria-pressed={!viewingDrafts && !viewingAgent}
+                onClick={() => setView("pr")}
+              >
+                <PullRequestGlyph.pullRequest />
+              </ReviewActionButton>
+              <ReviewActionButton
+                label={gt`Open agent thread`}
+                aria-pressed={viewingAgent}
+                onClick={() => setView("agent")}
+              >
+                <BotIcon />
+              </ReviewActionButton>
+              {run.result && (
+                <DraftButton count={run.result.findings.length} onClick={() => setView("review")} />
+              )}
+            </>
+          )}
+          <ReviewAgentSettings iconOnly />
+          {run?.result ? null : running ? (
+            <>
+              <SharedTooltipTrigger
+                label={gt`You can leave this page while the agent works.`}
+                render={
+                  <span
+                    role="status"
+                    className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                  />
+                }
+              >
+                <Spinner size="sm" />
+                <span className="@max-xl/review:sr-only">
+                  {run.status === "starting" ? gt`Starting review…` : gt`Reviewing`}
+                </span>
+              </SharedTooltipTrigger>
+              <ReviewActionButton label={gt`Stop`} onClick={() => stop(run)} disabled={!run.runId}>
+                <SquareIcon />
+              </ReviewActionButton>
+            </>
+          ) : (
+            <ReviewActionButton
+              label={gt`Run review`}
+              onClick={start}
+              tooltip={
+                entry.provider === "bitbucket"
+                  ? gt`The agent uses the review skill to check the Bitbucket diff and prepare editable comments.`
+                  : gt`The agent checks the GitHub diff and prepares editable comments.`
+              }
             >
-              <BotIcon className="size-3.5" />
-              {gt`Open agent thread`}
-            </Link>
+              <PlayIcon className="text-primary" />
+            </ReviewActionButton>
           )}
         </div>
-      </div>
-      {run?.result ? (
-        <ReviewDrafts
-          entry={entry}
-          threadId={run.threadRef.threadId}
-          review={run.result}
-          onReviewAgain={start}
-        />
-      ) : running ? (
-        <div className="flex items-center gap-4 rounded-xl border p-5">
-          <Spinner className="size-5" />
-          <div className="flex-1 text-sm" role="status">
-            <h3 className="font-medium">
-              {run.status === "starting" ? gt`Starting review…` : gt`Reviewing`}
-            </h3>
-            <p className="mt-1 text-muted-foreground">{gt`You can leave this page while the agent works.`}</p>
+      </WorkspacePageHeader>
+      {run?.error && (
+        <p
+          role="alert"
+          className="max-h-24 overflow-y-auto border-b px-4 py-2 text-sm wrap-anywhere text-destructive-foreground"
+        >
+          {run.error}
+        </p>
+      )}
+      {run?.status === "stopped" && (
+        <p
+          role="status"
+          className="border-b px-4 py-2 text-sm text-muted-foreground"
+        >{gt`Review stopped`}</p>
+      )}
+      {viewingAgent && run && (
+        <section
+          data-side-chat-pane=""
+          aria-label={gt`Review agent`}
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
+        >
+          {run.status === "starting" ? (
+            <Spinner className="m-auto" />
+          ) : (
+            <BackgroundThreadContext value>
+              <ComposerHandleContext value={null}>
+                <ChatView
+                  key={run.threadRef.threadId}
+                  {...run.threadRef}
+                  routeKind="server"
+                  embedded="review"
+                />
+              </ComposerHandleContext>
+            </BackgroundThreadContext>
+          )}
+        </section>
+      )}
+      <Activity mode={viewingDrafts || viewingAgent ? "hidden" : "visible"}>
+        <div className="min-h-0 flex-1">
+          <Suspense fallback={<PullRequestDetailGhost seed={entry} number={entry.number} />}>
+            <PullRequestDetailPanel
+              environmentId={entry.environmentId}
+              reference={pullRequestPanelReference(entry)}
+              listEntry={entry}
+              getShortcutContext={getPullRequestPageShortcutContext}
+              shortcutsEnabled={!viewingDrafts}
+              onActed={(_, phase = "done") => {
+                if (phase === "done") refreshQueue();
+              }}
+            />
+          </Suspense>
+        </div>
+      </Activity>
+      {run?.result && (
+        <Activity mode={viewingDrafts ? "visible" : "hidden"}>
+          <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6 @lg/review:px-8">
+            <div className="mx-auto flex max-w-4xl flex-col gap-5">
+              <div className="flex flex-col gap-2">
+                <ReviewMeta entry={entry} />
+                <h2 className="text-xl font-semibold wrap-anywhere" dir="auto">
+                  {entry.title}
+                </h2>
+              </div>
+              <ReviewDrafts
+                entry={entry}
+                threadId={run.threadRef.threadId}
+                review={run.result}
+                onReviewAgain={start}
+              />
+            </div>
           </div>
-          <Button size="compact" variant="outline" onClick={() => stop(run)} disabled={!run.runId}>
-            <SquareIcon />
-            {gt`Stop`}
-          </Button>
-        </div>
+        </Activity>
+      )}
+    </>
+  );
+}
+
+function ReviewBuilds({ entry }: { entry: ReviewEntry }) {
+  const gt = useGT();
+  const [visible, setVisible] = useState(false);
+  const { environmentId } = entry;
+  const reference = pullRequestPanelReference(entry);
+  const supported =
+    useServerConfigs().get(environmentId)?.environment.capabilities.pullRequestChecks === true;
+  const query = useEnvironmentQuery(
+    visible && supported
+      ? pullRequestEnvironment.checks({ environmentId, input: reference })
+      : null,
+  );
+  const checks = query.data?.checks;
+  usePullRequestChecksRefresh({
+    key: `workspace-pr-checks:${environmentId}:${pullRequestRefKey(reference)}`,
+    refresh: () => {
+      if (!query.isPending) query.refresh();
+    },
+    enabled: visible && supported && !(query.isSuccess && query.data === null),
+    checks: checks ?? [],
+  });
+  const status = checks ? pullRequestChecksState(checks) : entry.checksState;
+  return (
+    <div
+      className="flex min-h-6 items-center justify-center"
+      ref={(node) => {
+        if (!node) return;
+        return observeIntersection(node, (change) => setVisible(change.isIntersecting));
+      }}
+    >
+      {status ? (
+        <PullRequestChecksPopover
+          checksState={status}
+          environmentId={environmentId}
+          reference={reference}
+          {...(checks ? { checks } : {})}
+          stale={!!query.error}
+          align="end"
+        />
+      ) : query.isPending ? (
+        <Spinner size="sm" tone="muted" />
       ) : (
-        <div className="rounded-xl border bg-card p-5 text-sm">
-          <h3 className="flex items-center gap-2 font-medium">
-            <BotIcon className="size-4" />
-            {gt`Review agent`}
-          </h3>
-          <p className="my-3 max-w-prose text-muted-foreground">
-            {entry.provider === "bitbucket"
-              ? gt`The agent uses the review skill to check the Bitbucket diff and prepare editable comments.`
-              : gt`The agent checks the GitHub diff and prepares editable comments.`}
-          </p>
-          {run?.error && (
-            <p role="alert" className="mb-3 wrap-anywhere text-destructive-foreground">
-              {run.error}
-            </p>
-          )}
-          {run?.status === "stopped" && <p className="mb-3">{gt`Review stopped`}</p>}
-          <Button size="compact" onClick={start}>
-            <PlayIcon />
-            {gt`Run review`}
-          </Button>
-        </div>
+        <SharedTooltipTrigger
+          label={query.error ?? gt`No checks reported`}
+          render={
+            <MinusIcon
+              role="img"
+              aria-label={query.error ?? gt`No checks reported`}
+              className="size-3.5 text-muted-foreground"
+            />
+          }
+        />
       )}
     </div>
   );
 }
 
-export function CodeReviewPage() {
+type ReviewRow = {
+  entry: ReviewEntry;
+  key: string;
+  run: ReviewRun | undefined;
+  status: string;
+};
+
+function ReviewRepository({
+  rows,
+  expanded,
+  toggle,
+  checked,
+  check,
+  open,
+  launch,
+}: {
+  rows: [ReviewRow, ...ReviewRow[]];
+  expanded: boolean;
+  toggle: () => void;
+  checked: ReadonlySet<string> | null;
+  check: (rows: readonly ReviewRow[], value: boolean) => void;
+  open: (entry: ReviewEntry, showReview: boolean) => void;
+  launch: (entry: ReviewEntry) => void;
+}) {
+  const gt = useGT();
+  const { repository, provider } = rows[0].entry;
+  const { Icon } = getSourceControlPresentationForKind(provider);
+  const count = checked ? rows.filter((row) => checked.has(row.key)).length : 0;
+  return (
+    <div
+      role="group"
+      aria-label={repository}
+      className={cn(
+        "mb-3 grid items-center gap-x-3",
+        checked
+          ? "grid-cols-[auto_minmax(0,1fr)_auto_3.5rem] @xl/review:grid-cols-[auto_minmax(0,1fr)_auto_auto_4rem]"
+          : "grid-cols-[minmax(0,1fr)_auto_3.5rem] @xl/review:grid-cols-[minmax(0,1fr)_auto_auto_4rem]",
+      )}
+    >
+      <div className="col-span-full grid grid-cols-subgrid items-center rounded-md bg-muted/60 px-2 py-2 text-xs text-muted-foreground">
+        {checked && (
+          <Checkbox
+            aria-label={gt`Select all in ${{ repository }}`}
+            checked={count === rows.length}
+            indeterminate={count > 0 && count < rows.length}
+            onCheckedChange={(value) => {
+              if (!expanded && value) toggle();
+              check(rows, value);
+            }}
+          />
+        )}
+        <h3 className="col-span-2 min-w-0">
+          <button
+            type="button"
+            className="flex w-full cursor-pointer items-center gap-1.5 text-sm font-medium text-foreground"
+            aria-expanded={expanded}
+            onClick={toggle}
+          >
+            <ChevronDownIcon className={cn("size-3 shrink-0", !expanded && "-rotate-90")} />
+            <Icon className="size-3.5 shrink-0" />
+            <span className="truncate">{repository}</span>
+            <span className="tabular-nums text-muted-foreground">{rows.length}</span>
+          </button>
+        </h3>
+        <span className="col-end-[-1] text-center">{gt({
+          context: "CI builds column",
+        })`Builds`}</span>
+      </div>
+      {expanded && (
+        <ul className="col-span-full grid grid-cols-subgrid divide-y divide-border/60">
+          {rows.map((row) => {
+            const { entry, key, run, status } = row;
+            const running = run?.status === "running" || run?.status === "starting";
+            return (
+              <li
+                key={key}
+                className={cn(
+                  "col-span-full grid grid-cols-subgrid items-center px-2 py-3 hover:bg-accent/40",
+                  checked?.has(key) && "bg-accent/60",
+                )}
+              >
+                {checked && (
+                  <Checkbox
+                    aria-label={gt`Select ${{ pullRequest: `${repository}#${entry.number}` }}`}
+                    checked={checked.has(key)}
+                    onCheckedChange={(value) => check([row], value)}
+                  />
+                )}
+                <button
+                  type="button"
+                  data-link-hint-target
+                  className="flex min-w-0 cursor-pointer flex-col gap-1 text-start"
+                  onPointerEnter={preloadPullRequestDetailPanel}
+                  onFocus={preloadPullRequestDetailPanel}
+                  onClick={() => open(entry, false)}
+                >
+                  <span dir="auto" className="w-full truncate text-sm font-medium hover:underline">
+                    {entry.title}
+                  </span>
+                  <ReviewMeta entry={entry} status={status} />
+                </button>
+                <span className="flex gap-1 text-xs tabular-nums @max-xl/review:hidden">
+                  {(entry.additions > 0 || entry.deletions > 0) && (
+                    <>
+                      <span className="text-success-foreground">+{entry.additions}</span>
+                      <span className="text-destructive-foreground">−{entry.deletions}</span>
+                    </>
+                  )}
+                </span>
+                <div className="flex justify-end">
+                  {!run ? (
+                    <ReviewActionButton label={gt`Run review`} onClick={() => launch(entry)}>
+                      <PlayIcon className="text-primary" />
+                    </ReviewActionButton>
+                  ) : run.result?.findings.length &&
+                    !isReviewPosted(entry, run.threadRef.threadId) ? (
+                    <DraftButton
+                      count={run.result.findings.length}
+                      onClick={() => open(entry, true)}
+                    />
+                  ) : (
+                    <ReviewActionButton
+                      label={running ? gt`View run` : status}
+                      onClick={() => open(entry, true)}
+                    >
+                      {running ? (
+                        <Spinner />
+                      ) : run.status === "failed" ? (
+                        <CircleAlertIcon className="text-destructive-foreground" />
+                      ) : run.status === "stopped" ? (
+                        <SquareIcon />
+                      ) : (
+                        <CheckIcon />
+                      )}
+                    </ReviewActionButton>
+                  )}
+                </div>
+                <ReviewBuilds entry={entry} />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export function CodeReviewPage({ initialReview }: { initialReview?: ReviewEntry | undefined }) {
+  const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
-  const [host, setHost] = useState("bitbucket.org");
-  const [selected, select] = useState<ReviewEntry | null>(null);
+  const [host, setHost] = useState(initialReview?.host ?? "bitbucket.org");
+  const [selection, select] = useState<{ entry: ReviewEntry; showReview: boolean } | null>(
+    initialReview ? { entry: initialReview, showReview: true } : null,
+  );
+  const selected = selection?.entry;
   const [text, setText] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [checked, setChecked] = useState<ReadonlySet<string> | null>(null);
+  const selecting = checked !== null && !selected;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the visible queue owns Escape during selection
+  useEffect(() => {
+    if (!selecting) return;
+    return registerCommands(
+      {},
+      {
+        when: missionShortcutAllowed,
+        onKeyDown(event) {
+          if (event.key !== "Escape" || event.repeat || event.isComposing) return false;
+          event.preventDefault();
+          event.stopPropagation();
+          setChecked(null);
+        },
+      },
+    );
+  }, [selecting]);
   const [instructions] = useReviewInstructions();
   const queue = useReviewQueue(host);
-  const { runFor, start, stop } = useReviewRuns(selected ? [selected] : queue.entries);
-  const labels = {
-    new: gt`Needs review`,
-    running: gt`Reviewing`,
-    ready: gt`Drafts ready`,
-    completed: gt`Completed`,
-    posted: gt`Posted`,
-  };
+  const { runFor, statusFor, start, stop } = useReviewRuns(selected ? [selected] : queue.entries);
   const filter = text.trim().toLocaleLowerCase();
   const rows = (selected ? [] : queue.entries)
     .filter(
@@ -312,8 +653,23 @@ export function CodeReviewPage() {
     )
     .map((entry) => {
       const run = runFor(entry);
-      return { entry, run, stage: reviewStage(entry, run) };
+      return { key: reviewKey(entry), entry, run, status: statusFor(entry, run) };
     });
+  const marked = rows.filter(
+    (row) => checked?.has(row.key) && !collapsed[row.entry.repository.toLowerCase()],
+  );
+  if (!selected && checked && marked.length !== checked.size)
+    setChecked(new Set(marked.map((row) => row.key)));
+  function check(items: readonly ReviewRow[], value: boolean) {
+    setChecked((previous) => {
+      const next = new Set(previous);
+      for (const { key } of items) {
+        if (value) next.add(key);
+        else next.delete(key);
+      }
+      return next;
+    });
+  }
   async function command(action: () => Promise<void>) {
     const result = await settlePromise(action);
     if (result._tag === "Failure") {
@@ -326,7 +682,7 @@ export function CodeReviewPage() {
     }
   }
   function launch(entry: ReviewEntry) {
-    select(entry);
+    select({ entry, showReview: true });
     void command(() => start(entry, instructions));
   }
   const hosts = queue.hosts.map((value) => {
@@ -348,30 +704,32 @@ export function CodeReviewPage() {
       {...workspaceAreaProps("code-review", 1)}
       className="@container/review h-dvh min-h-0 overflow-hidden"
     >
-      <WorkspacePageHeader electron={isElectron} className="border-b">
-        {selected ? (
-          <Button
-            size="compact"
-            variant="ghost"
-            className="[-webkit-app-region:no-drag]"
-            onClick={() => select(null)}
-          >
-            <ArrowLeftIcon />
-            {gt`Code Review`}
-          </Button>
-        ) : (
-          <h1 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
-            <PullRequestGlyph.pullRequest className="size-4 shrink-0" />
-            <span className="truncate">{gt`Code Review`}</span>
-          </h1>
-        )}
-        <div
-          data-workspace-titlebar-controls
-          className="ms-auto flex items-center gap-2 [-webkit-app-region:no-drag]"
-        >
-          <ReviewAgentSettings />
-          {!selected && (
-            <>
+      {selected ? (
+        <ReviewDetail
+          key={reviewKey(selected)}
+          entry={selected}
+          run={runFor(selected)}
+          showReview={selection.showReview}
+          back={() => {
+            select(null);
+            if (initialReview) void navigate({ to: "/code-review", replace: true });
+          }}
+          start={() => launch(selected)}
+          stop={(run) => void command(() => stop(run))}
+          refreshQueue={() => void queue.refresh()}
+        />
+      ) : (
+        <>
+          <WorkspacePageHeader electron={isElectron} className="border-b">
+            <h1 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+              <PullRequestGlyph.pullRequest className="size-4 shrink-0" />
+              <span className="truncate">{gt`Code Review`}</span>
+            </h1>
+            <div
+              data-workspace-titlebar-controls
+              className="ms-auto flex items-center gap-2 [-webkit-app-region:no-drag]"
+            >
+              <ReviewAgentSettings iconOnly />
               <Select
                 items={hosts}
                 value={host}
@@ -379,6 +737,7 @@ export function CodeReviewPage() {
                   if (value) {
                     setHost(value);
                     setText("");
+                    setChecked(null);
                   }
                 }}
               >
@@ -397,176 +756,99 @@ export function CodeReviewPage() {
                   ))}
                 </SelectPopup>
               </Select>
-              <Button
-                size="icon-sm"
+              <ReviewActionButton
                 variant="ghost-muted"
-                aria-label={gt`Refresh requests`}
+                label={gt`Refresh requests`}
                 disabled={queue.pending}
                 onClick={() => void queue.refresh()}
               >
                 <RefreshCwIcon className={cn(queue.pending && "animate-spin")} />
-              </Button>
-            </>
-          )}
-        </div>
-      </WorkspacePageHeader>
-      <div
-        key={selected ? reviewKey(selected) : host}
-        className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6 @lg/review:px-8"
-      >
-        {selected ? (
-          <ReviewDetail
-            entry={selected}
-            run={runFor(selected)}
-            start={() => launch(selected)}
-            stop={(run) => void command(() => stop(run))}
-          />
-        ) : (
-          <div className="mx-auto max-w-5xl">
-            <div className="mb-4 flex flex-wrap items-center gap-3">
-              <h2 className="text-lg font-semibold">{gt`My review requests`}</h2>
-              <span className="me-auto text-xs text-muted-foreground tabular-nums">{gt`${{ count: rows.length }} open`}</span>
-              <InputGroup className="w-full @lg/review:w-60">
-                <InputGroupAddon>
-                  <SearchIcon />
-                </InputGroupAddon>
-                <Input
-                  type="search"
-                  size="compact"
-                  aria-label={gt`Search pull requests`}
-                  placeholder={gt`Search PRs`}
-                  value={text}
-                  onValueChange={setText}
-                  unstyled
-                />
-              </InputGroup>
+              </ReviewActionButton>
             </div>
-            {queue.errors.length > 0 && (
-              <p role="alert" className="mb-3 text-sm wrap-anywhere text-destructive-foreground">
-                {[...new Set(queue.errors)].join(" · ")}
-              </p>
-            )}
-            {Object.entries(labels).map(([id, label]) => {
-              const items = rows.filter(({ stage }) => stage === id);
-              if (!items.length) return null;
-              const expanded = !collapsed[id];
-              return (
-                <section key={id} aria-label={label} className="mb-4">
-                  <h3>
-                    <button
-                      type="button"
-                      className="flex w-full cursor-pointer items-center gap-2 py-2 text-sm font-medium"
-                      aria-expanded={expanded}
-                      onClick={() => setCollapsed({ ...collapsed, [id]: expanded })}
-                    >
-                      <ChevronDownIcon className={cn("size-3", !expanded && "-rotate-90")} />
-                      {label}
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        {items.length}
-                      </span>
-                    </button>
-                  </h3>
-                  {expanded && (
-                    <ul className="divide-y divide-border/60 border-y border-border/60">
-                      {items.map(({ entry, run, stage }) => {
-                        const count = run?.result?.findings.length ?? 0;
-                        return (
-                          <li
-                            key={reviewKey(entry)}
-                            className="flex min-w-0 items-center gap-3 px-1 py-4 hover:bg-accent/40"
-                          >
-                            {stage === "running" ? (
-                              <BotIcon className="size-4 shrink-0 text-info-foreground" />
-                            ) : (
-                              <PullRequestGlyph.pullRequest className="size-4 shrink-0 text-success-foreground" />
-                            )}
-                            <button
-                              type="button"
-                              data-link-hint-target
-                              className="flex min-w-0 flex-1 cursor-pointer flex-col gap-1 text-start"
-                              onClick={() => select(entry)}
-                            >
-                              <span
-                                dir="auto"
-                                className="w-full truncate text-sm font-medium hover:underline"
-                              >
-                                {entry.title}
-                              </span>
-                              <ReviewMeta entry={entry} />
-                            </button>
-                            {(entry.additions > 0 || entry.deletions > 0) && (
-                              <span className="flex gap-1 text-xs tabular-nums @max-xl/review:hidden">
-                                <span className="text-success-foreground">+{entry.additions}</span>
-                                <span className="text-destructive-foreground">
-                                  −{entry.deletions}
-                                </span>
-                              </span>
-                            )}
-                            {stage === "new" && !run ? (
-                              <Button
-                                variant="outline"
-                                size="compact"
-                                onClick={() => launch(entry)}
-                              >
-                                <PlayIcon />
-                                {gt`Run review`}
-                              </Button>
-                            ) : (
-                              <Button variant="ghost" size="compact" onClick={() => select(entry)}>
-                                {stage === "running" ? (
-                                  <>
-                                    <Spinner />
-                                    {gt`View run`}
-                                  </>
-                                ) : stage === "ready" ? (
-                                  <>
-                                    <MessageSquareIcon />
-                                    {gt`${plural({ count }, { one: part`${{ count }} draft`, other: part`${{ count }} drafts` })}`}
-                                  </>
-                                ) : stage === "new" ? (
-                                  run?.status === "stopped" ? (
-                                    gt`Stopped`
-                                  ) : (
-                                    gt`Review failed`
-                                  )
-                                ) : (
-                                  <>
-                                    <CheckIcon />
-                                    {labels[stage]}
-                                  </>
-                                )}
-                              </Button>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </section>
-              );
-            })}
-            <div
-              role="status"
-              className="flex items-center justify-center gap-2 py-5 text-sm text-muted-foreground"
-            >
-              {queue.pending ? (
-                <Spinner />
-              ) : (
-                rows.length === 0 &&
-                !queue.errors.length &&
-                (filter ? gt`No matching pull requests.` : gt`No open review requests.`)
+          </WorkspacePageHeader>
+          <div
+            key={host}
+            className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6 @lg/review:px-8"
+          >
+            <div className="mx-auto max-w-5xl">
+              <div className="mb-4 flex flex-wrap items-center gap-3">
+                <h2 className="text-lg font-semibold">{gt`My review requests`}</h2>
+                <span className="me-auto text-xs text-muted-foreground tabular-nums">{gt`${{ count: rows.length }} open`}</span>
+                <div className="flex w-full items-center gap-2 @lg/review:w-auto">
+                  <InputGroup className="@lg/review:w-60">
+                    <InputGroupAddon>
+                      <SearchIcon />
+                    </InputGroupAddon>
+                    <Input
+                      type="search"
+                      size="compact"
+                      aria-label={gt`Search pull requests`}
+                      placeholder={gt`Search PRs`}
+                      value={text}
+                      onValueChange={setText}
+                      unstyled
+                    />
+                  </InputGroup>
+                  <ReviewActionButton
+                    label={gt`Select PRs`}
+                    aria-pressed={selecting}
+                    onClick={() => setChecked(selecting ? null : new Set())}
+                  >
+                    <ListChecksIcon className={selecting ? "text-primary" : undefined} />
+                  </ReviewActionButton>
+                </div>
+              </div>
+              <ReviewBatchActions
+                rows={marked}
+                start={(entry) => start(entry, instructions)}
+                stop={stop}
+                clear={() => setChecked(null)}
+                onActed={() => void queue.refresh()}
+              />
+              {queue.errors.length > 0 && (
+                <p role="alert" className="mb-3 text-sm wrap-anywhere text-destructive-foreground">
+                  {[...new Set(queue.errors)].join(" · ")}
+                </p>
               )}
-              {queue.more && !queue.pending && (
-                <Button
-                  size="compact"
-                  variant="outline"
-                  onClick={queue.more}
-                >{gt`Load more`}</Button>
-              )}
+              <section aria-label={gt`My review requests`}>
+                {Object.entries(groupBy(rows, ({ entry }) => entry.repository.toLowerCase())).map(
+                  ([id, group]) => (
+                    <ReviewRepository
+                      key={id}
+                      rows={group}
+                      expanded={!collapsed[id]}
+                      toggle={() => setCollapsed({ ...collapsed, [id]: !collapsed[id] })}
+                      checked={checked}
+                      check={check}
+                      open={(entry, showReview) => select({ entry, showReview })}
+                      launch={launch}
+                    />
+                  ),
+                )}
+              </section>
+              <div
+                role="status"
+                className="flex items-center justify-center gap-2 py-5 text-sm text-muted-foreground"
+              >
+                {queue.pending ? (
+                  <Spinner />
+                ) : (
+                  rows.length === 0 &&
+                  !queue.errors.length &&
+                  (filter ? gt`No matching pull requests.` : gt`No open review requests.`)
+                )}
+                {queue.more && !queue.pending && (
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    onClick={queue.more}
+                  >{gt`Load more`}</Button>
+                )}
+              </div>
             </div>
           </div>
-        )}
-      </div>
+        </>
+      )}
     </SidebarInset>
   );
 }

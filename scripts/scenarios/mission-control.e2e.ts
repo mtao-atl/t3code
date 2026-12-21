@@ -452,7 +452,12 @@ test(
     await t3.thread({ project: payments, title: "Check refunds", messages: ["ledger"] });
     await t3.open("/mission-control");
     const main = browser.locator("main");
-    await main.getByText("All projects", { exact: true }).waitFor();
+    await expect(main.getByRole("combobox", "Select a project")).toHaveAttribute(
+      "aria-description",
+      "All projects",
+    );
+    await expect(main.getByRole("button", "Recent chats")).toBeVisible();
+    await expect(main.getByText("All projects", { exact: true })).toHaveCount(0);
     const badge = main.getByRole("button", "Payments", { exact: true });
     await badge.waitFor();
     await main.getByRole("button", /^Older threads\s*1/).tap();

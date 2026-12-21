@@ -537,7 +537,7 @@ type ChatViewProps =
       onDiffPanelOpen?: () => void;
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
-      embedded?: SideChatParentPanel;
+      embedded?: SideChatParentPanel | "review";
       routeKind: "server";
       draftId?: never;
     }
@@ -630,9 +630,10 @@ export default function ChatView(props: ChatViewProps) {
     onDiffPanelOpen,
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
-    embedded: parentPanel,
+    embedded: surface,
   } = props;
-  const embedded = parentPanel !== undefined;
+  const embedded = surface !== undefined;
+  const parentPanel = surface === "review" ? undefined : surface;
   const view = useOwnerWindow();
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.

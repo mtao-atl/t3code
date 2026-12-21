@@ -66,8 +66,11 @@ const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunSta
       thread.status === "running" ||
       thread.status === "waiting";
 
+// A review belongs to its PR from creation, even before the link arrives or on another client.
+export const REVIEW_SESSION_PREFIX = "code-review-";
+
 /**
- * Whether a thread shows under its parent rather than in thread lists: a
+ * Whether a thread shows under its PR or parent rather than in thread lists: a
  * subagent, a side chat, or a task a linked environment delegated here whose parent the
  * client lists (`delegatedUnderParent`, by thread key). A task whose parent
  * the client cannot list stays in the lists, so its work is never out of reach.
@@ -78,6 +81,7 @@ export function isShownUnderParent(
   delegatedUnderParent: ReadonlySet<string>,
 ): boolean {
   return (
+    ref.threadId.startsWith(REVIEW_SESSION_PREFIX) ||
     !isListedThreadLineage(lineage) ||
     (delegatedUnderParent.size > 0 && delegatedUnderParent.has(threadKey(ref)))
   );

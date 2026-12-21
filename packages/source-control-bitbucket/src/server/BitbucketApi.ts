@@ -9,6 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Base64 from "effect/encoding/Base64";
 import {
   GitRefName,
   NonNegativeInt,
@@ -291,6 +292,29 @@ export class BitbucketCheckoutError extends Schema.TaggedError<BitbucketCheckout
   }
 }
 
+export class BitbucketRebaseError extends Schema.TaggedError<BitbucketRebaseError>()(
+  "BitbucketRebaseError",
+  {
+    step: Schema.Literals(["verify", "prepare", "fetch", "rebase", "push"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  get detail(): string {
+    return {
+      verify:
+        "Only an unchanged, same-repository Bitbucket Cloud branch targeting main can be rebased.",
+      prepare: "Could not prepare an isolated checkout for the rebase.",
+      fetch: "Could not fetch both branches. Check Bitbucket repository read access.",
+      rebase: "Git could not rebase cleanly. Resolve conflicts locally. No changes were pushed.",
+      push: "The branch moved or Bitbucket rejected the push. Refresh and check branch permissions.",
+    }[this.step];
+  }
+
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 /** Reject response-supplied URLs that could leak credentials. */
 export class BitbucketUntrustedUrlError extends Schema.TaggedError<BitbucketUntrustedUrlError>()(
   "BitbucketUntrustedUrlError",
@@ -321,6 +345,7 @@ export const BitbucketApiError = Schema.Union([
   BitbucketRepositoryRemoteNotFoundError,
   BitbucketPullRequestBodyReadError,
   BitbucketCheckoutError,
+  BitbucketRebaseError,
   SourceControlRateLimit.SourceControlRateLimitPausedError,
   SettingsSecretUnresolvedError,
 ]);
@@ -385,6 +410,12 @@ export class BitbucketApi extends Context.Service<
   BitbucketApi,
   {
     readonly probeAuth: Effect.Effect<SourceControlProviderAuth, never>;
+
+    readonly rebaseBranch: (input: {
+      readonly repository: string;
+      readonly headBranch: string;
+      readonly headSha: string;
+    }) => Effect.Effect<void, BitbucketApiError>;
 
     readonly request: (input: {
       readonly method: "GET" | "POST" | "PUT" | "DELETE";
@@ -710,6 +741,8 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
   const slots = yield* Semaphore.make(CONCURRENCY);
+  // Each branch update needs its own checkout. Bound disk usage independently of REST reads.
+  const rebaseSlot = yield* Semaphore.make(1);
   // Authenticated requests share the repository-host pause that PullRequestService checks.
   const rateLimitKey = {
     provider: SourceControlProviderKind.make("bitbucket"),
@@ -1109,6 +1142,90 @@ export const make = Effect.gen(function* () {
 
   return BitbucketApi.of({
     request,
+    // Cloud's rebase merge strategy closes the PR. Only update its source ref here.
+    rebaseBranch: Effect.fn("BitbucketApi.rebaseBranch")(
+      function* ({ repository, headBranch, headSha }) {
+        if (
+          config.baseUrl.replace(/\/+$/u, "") !== DEFAULT_API_BASE_URL ||
+          !/^[\w-][\w.-]*\/[\w-][\w.-]*$/u.test(repository) ||
+          headBranch === "main"
+        ) {
+          return yield* new BitbucketRebaseError({ step: "verify" });
+        }
+        const credential = yield* currentCredential;
+        if (!credential)
+          return yield* new BitbucketAuthenticationError({
+            operation: "request",
+            status: 401,
+            credentialed: false,
+          });
+        const remote = `https://bitbucket.org/${repository}.git`;
+        const token =
+          credential.kind === "access-token" ? credential.accessToken : credential.apiToken;
+        const fail = (step: BitbucketRebaseError["step"]) => (cause: unknown) =>
+          new BitbucketRebaseError({ step, cause });
+        const cwd = yield* fileSystem
+          .makeTempDirectoryScoped({ prefix: "t3-bb-rebase-" })
+          .pipe(Effect.mapError(fail("prepare")));
+        const git = (step: BitbucketRebaseError["step"], ...args: string[]) =>
+          host.process
+            .run({
+              operation: "bitbucketRebase",
+              command: "git",
+              cwd,
+              args,
+              timeoutMs: 120_000,
+              env: {
+                GIT_DIR: `${cwd}/.git`,
+                GIT_WORK_TREE: cwd,
+                GIT_TERMINAL_PROMPT: "0",
+                GIT_CONFIG_NOSYSTEM: "1",
+                GIT_CONFIG_GLOBAL: "/dev/null",
+                GIT_COMMITTER_NAME: "T3 Code",
+                GIT_COMMITTER_EMAIL: "noreply@t3.codes",
+                // Credentials are scoped to this remote and only the two network processes.
+                ...((step === "fetch" || step === "push") && {
+                  GIT_CONFIG_COUNT: "2",
+                  GIT_CONFIG_KEY_0: `http.${remote}.extraheader`,
+                  GIT_CONFIG_VALUE_0: `Authorization: Basic ${Base64.encode(`x-token-auth:${token}`)}`,
+                  GIT_CONFIG_KEY_1: "http.followRedirects",
+                  GIT_CONFIG_VALUE_1: "false",
+                }),
+              },
+            })
+            .pipe(Effect.mapError(fail(step)));
+        const ref = `refs/heads/${headBranch}`;
+        yield* git("prepare", "init", "--quiet", "--template=");
+        yield* git("verify", "check-ref-format", ref);
+        yield* git(
+          "fetch",
+          "fetch",
+          "--quiet",
+          "--no-tags",
+          remote,
+          "refs/heads/main:refs/remotes/base",
+          `${ref}:refs/remotes/source`,
+        );
+        const fetched = (yield* git("verify", "rev-parse", "refs/remotes/source")).stdout.trim();
+        if (fetched !== headSha) return yield* new BitbucketRebaseError({ step: "verify" });
+        yield* git("prepare", "checkout", "--quiet", "--detach", fetched);
+        yield* git("rebase", "merge-base", "HEAD", "refs/remotes/base");
+        yield* git("rebase", "rebase", "--quiet", "--rebase-merges", "refs/remotes/base");
+        const rebased = (yield* git("rebase", "rev-parse", "HEAD")).stdout.trim();
+        if (rebased !== fetched) {
+          yield* git(
+            "push",
+            "push",
+            "--quiet",
+            `--force-with-lease=${ref}:${fetched}`,
+            remote,
+            `HEAD:${ref}`,
+          );
+        }
+      },
+      Effect.scoped,
+      rebaseSlot.withPermit,
+    ),
     // Bitbucket answers anonymous /user with 401, so without a credential there is nothing to ask.
     probeAuth: currentCredential.pipe(
       Effect.flatMap((credential) =>

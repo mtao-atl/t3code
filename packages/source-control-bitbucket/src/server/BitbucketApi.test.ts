@@ -17,7 +17,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
@@ -79,6 +79,7 @@ function makeLayer(input: {
   ) => HttpClientError.HttpClientError;
   readonly stall?: boolean;
   readonly git?: Partial<HostGit>;
+  readonly process?: SourceControlHost.SourceControlHost["Service"]["process"];
   readonly env?: Record<string, string>;
   readonly remoteUrl?: string;
 }) {
@@ -154,12 +155,106 @@ function makeLayer(input: {
         }),
       ),
     ),
-    Layer.provideMerge(TestSourceControlHost.layer({ git: { ...git, remotes: resolve } })),
+    Layer.provideMerge(
+      TestSourceControlHost.layer({
+        git: { ...git, remotes: resolve },
+        ...(input.process && { process: input.process }),
+      }),
+    ),
     Layer.provideMerge(NodeServices.layer),
   );
 
   return { execute, git: gitMock, resolve, listRemotes, layer };
 }
+
+it.effect(
+  "rebases only the selected ref in isolation and refuses conflicts and concurrent pushes",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { process } = yield* SourceControlHost.SourceControlHost;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-git-test-" });
+      const git = (...args: string[]) =>
+        process
+          .run({
+            cwd,
+            command: "git",
+            args,
+            operation: "test",
+            env: {
+              GIT_CONFIG_GLOBAL: "/dev/null",
+              GIT_CONFIG_NOSYSTEM: "1",
+              GIT_AUTHOR_NAME: "Test",
+              GIT_AUTHOR_EMAIL: "test@example.org",
+              GIT_COMMITTER_NAME: "Test",
+              GIT_COMMITTER_EMAIL: "test@example.org",
+            },
+          })
+          .pipe(Effect.map((out) => out.stdout.trim()));
+      const commit = (file: string, text: string) =>
+        Effect.gen(function* () {
+          yield* fs.writeFileString(`${cwd}/${file}`, text);
+          yield* git("add", file);
+          yield* git("commit", "--quiet", "-m", text);
+          return yield* git("rev-parse", "HEAD");
+        });
+      yield* git("init", "--quiet", "--template=", "-b", "main");
+      yield* commit("base", "start");
+      yield* git("switch", "-c", "topic/one");
+      const headSha = yield* commit("feature", "change");
+      yield* git("switch", "-c", "conflict");
+      const conflict = yield* commit("base", "conflict");
+      yield* git("switch", "main");
+      const main = yield* commit("base", "main");
+      const input = { repository: "acme/web", headBranch: "topic/one", headSha };
+      const remote = "https://bitbucket.org/acme/web.git";
+      let pushes = 0;
+      let race = false;
+      const { layer } = makeLayer({
+        env: { T3CODE_BITBUCKET_ACCESS_TOKEN: "fixture" },
+        response: () => Response.error(),
+        process: {
+          run: Effect.fnUntraced(function* (command) {
+            // A non-bare local remote keeps main checked out. A push to it would fail.
+            const args = command.args.map((arg) => (arg === remote ? cwd : arg));
+            assert.isFalse(args.some((arg) => arg.includes("://")));
+            if (args[0] === "push") {
+              pushes++;
+              if (race) yield* git("branch", "-f", input.headBranch, conflict);
+            }
+            return yield* process.run({ ...command, args });
+          }),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const api = yield* BitbucketApi.BitbucketApi;
+        yield* api.rebaseBranch(input);
+        const updated = yield* git("rev-parse", input.headBranch);
+        assert.notStrictEqual(updated, headSha);
+        assert.strictEqual(yield* git("rev-parse", `${updated}^`), main);
+        assert.strictEqual(yield* git("show", `${updated}:feature`), "change");
+        yield* api.rebaseBranch({ ...input, headSha: updated });
+        assert.isTrue(Result.isFailure(yield* Effect.result(api.rebaseBranch(input))));
+        assert.isTrue(
+          Result.isFailure(
+            yield* Effect.result(
+              api.rebaseBranch({ ...input, headBranch: "conflict", headSha: conflict }),
+            ),
+          ),
+        );
+        assert.strictEqual(pushes, 1);
+        yield* git("branch", "-f", input.headBranch, headSha);
+        race = true;
+        assert.isTrue(Result.isFailure(yield* Effect.result(api.rebaseBranch(input))));
+        assert.strictEqual(pushes, 2);
+        assert.strictEqual(yield* git("rev-parse", input.headBranch), conflict);
+        assert.strictEqual(yield* git("rev-parse", "main"), main);
+        assert.strictEqual(yield* git("status", "--porcelain"), "");
+      }).pipe(Effect.provide(layer));
+    }).pipe(
+      Effect.provide(Layer.merge(TestSourceControlHost.layerWithRealGit(), NodeServices.layer)),
+    ),
+);
 
 it.effect("parses pull request responses from the Bitbucket REST API", () => {
   const { execute, layer } = makeLayer({
