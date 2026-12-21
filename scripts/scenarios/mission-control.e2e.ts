@@ -150,7 +150,7 @@ test(
     await composer.press("Enter");
     await expect(sidePane.getByText("Check keyboard navigation", { exact: true })).toBeVisible();
     await workspace.getByRole("button", "Close side chat").tap();
-    await expect(sideList.getByRole("button")).toHaveCount(2);
+    await expect(sideList.getByRole("listitem")).toHaveCount(2);
     await sideChat.tap();
     await expect(sideComposer).toHaveText("Keep this draft");
     await sideComposer.press("ControlOrMeta+o");
@@ -316,7 +316,9 @@ test(
     await expect(inbox.getByRole("region", "Needs you")).toHaveCount(0);
     await expect(working.getByRole("link", /Review sidebar/)).toBeVisible();
     await expect(working.getByRole("button", "Send")).toBeVisible();
-    const workingAgent = working.getByRole("button", /Check keyboard focus/);
+    await expect(working.getByRole("button", /^Working\s*1$/)).toBeVisible();
+    await expect(working.getByRole("article")).toHaveCount(1);
+    const workingAgent = working.getByRole("article").getByRole("button", /Check keyboard focus/);
     await expect(workingAgent).toBeVisible();
     await expect(results.getByText("Baseline")).toHaveCount(0);
     await app.screenshot("active-agents");
@@ -387,6 +389,12 @@ test(
     await expect(sideList).toBeVisible();
     await expect(sideChatsToggle).toHaveAttribute("aria-pressed", "true");
     await expect(columns).toHaveCount(1);
+    const olderSideChats = sideList.getByRole("button", /^Older threads\s*1$/);
+    await olderSideChats.tap();
+    await expect(olderSideChats).toHaveAttribute("aria-expanded", "false");
+    await expect(sideList.getByRole("listitem")).toHaveCount(0);
+    await olderSideChats.press("Enter");
+    await expect(olderSideChats).toHaveAttribute("aria-expanded", "true");
     await app.screenshot("parent-with-side-chats");
     await sideList.getByRole("listitem").first().getByRole("button").tap();
     await expect(sideComposer).toHaveText("Independent side draft");

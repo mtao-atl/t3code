@@ -21,6 +21,7 @@ import {
   type MissionGroups,
 } from "./missionControlData";
 import { Button } from "./ui/button";
+import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";
 import { Input } from "./ui/input";
 import { InputGroup, InputGroupAddon } from "./ui/input-group";
 
@@ -153,17 +154,15 @@ function UnreadDot() {
   );
 }
 
-export function MissionAgentCard({
+function SideChatRow({
   item,
   now,
   parent,
-  compact = false,
   onSelect,
 }: {
   item: MissionControlItem;
   now: number;
   parent?: Thread | undefined;
-  compact?: boolean;
   onSelect: (thread: Thread) => void;
 }) {
   const gt = useGT();
@@ -187,10 +186,7 @@ export function MissionAgentCard({
       type="button"
       data-link-hint-target
       onClick={() => onSelect(thread)}
-      className={cn(
-        "flex w-full min-w-0 cursor-pointer flex-col text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-        compact ? "gap-0.5 rounded-md px-3 py-2" : "gap-2 rounded-xl border bg-card p-4",
-      )}
+      className="flex w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-md px-3 py-2 text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
     >
       <span className="flex w-full min-w-0 items-center gap-2">
         <MissionAvatar thread={thread} activity={item} />
@@ -198,8 +194,7 @@ export function MissionAgentCard({
           <span className="flex min-w-0 items-center gap-1.5">
             <span
               className={cn(
-                "min-w-0",
-                compact ? "line-clamp-2 text-sm wrap-anywhere" : "truncate text-base",
+                "line-clamp-2 min-w-0 text-sm wrap-anywhere",
                 unread ? "font-semibold" : "font-medium",
               )}
               dir="auto"
@@ -207,7 +202,7 @@ export function MissionAgentCard({
               {side ? thread.title : formatSubagentDisplayTitle(thread.title)}
             </span>
             {unread && <UnreadDot />}
-            {compact && time}
+            {time}
           </span>
           <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="truncate">
@@ -216,25 +211,13 @@ export function MissionAgentCard({
                 <> · {gt`Part of ${{ thread: formatSubagentDisplayTitle(parent.title) }}`}</>
               )}
             </span>
-            {compact && state}
+            {state}
           </span>
         </span>
       </span>
       {summary && (
-        <span
-          className={cn(
-            "text-xs wrap-anywhere text-secondary-label",
-            compact ? "line-clamp-1 ps-8" : "line-clamp-2",
-          )}
-          dir="auto"
-        >
+        <span className="line-clamp-1 ps-8 text-xs wrap-anywhere text-secondary-label" dir="auto">
           {summary}
-        </span>
-      )}
-      {!compact && (
-        <span className="mt-auto flex w-full min-w-0 items-center gap-2">
-          {state}
-          {time}
         </span>
       )}
     </button>
@@ -319,6 +302,8 @@ export function MissionAgents({
   );
 }
 
+const allSectionsOpen = { working: true, recent: true, older: true };
+
 export function MissionThreadList({
   items,
   groups,
@@ -334,16 +319,23 @@ export function MissionThreadList({
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const [query, setQuery] = useState("");
   const search = query.trim().toLocaleLowerCase();
+  const [listOpen, setListOpen] = useState(allSectionsOpen);
+  const [matchesOpen, setMatchesOpen] = useState(allSectionsOpen);
+  const expanded = search ? matchesOpen : listOpen;
+  const setExpanded = search ? setMatchesOpen : setListOpen;
   const withSummary = useMissionSummaries(items, [], []);
   const listed = new Map(items.map(({ thread }) => [missionThreadKey(thread), thread]));
-  const sections = [
-    { title: gt`Working`, rows: groups.working },
-    { title: gt`Recently completed`, rows: groups.recent },
-    { title: gt`Older threads`, rows: groups.older },
-  ]
-    .map(({ title, rows }) => ({
+  const sections = (
+    [
+      { id: "working", title: gt`Working` },
+      { id: "recent", title: gt`Recently completed` },
+      { id: "older", title: gt`Older threads` },
+    ] as const
+  )
+    .map(({ id, title }) => ({
+      id,
       title,
-      rows: rows
+      rows: groups[id]
         .filter(({ thread }) => listed.has(missionThreadKey(thread)))
         .map(withSummary)
         .filter(
@@ -357,35 +349,48 @@ export function MissionThreadList({
     .filter((section) => section.rows.length);
   return (
     <section aria-label={label} className="flex min-h-0 flex-1 flex-col">
-      <ThreadSearch count={items.length} query={query} setQuery={setQuery} />
+      <ThreadSearch
+        count={items.length}
+        query={query}
+        setQuery={(value) => {
+          setQuery(value);
+          setMatchesOpen(allSectionsOpen);
+        }}
+      />
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-2 pb-3">
         {sections.length === 0 && (
           <p className="p-3 text-sm text-muted-foreground">{gt`No results found.`}</p>
         )}
-        {sections.map(({ title, rows }) => (
-          <div key={title}>
-            {sections.length > 1 && (
-              <h2 className="flex items-center gap-2 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+        {sections.map(({ id, title, rows }) => (
+          <div key={id}>
+            <h2>
+              <CollapsibleSectionHeader
+                variant="panel"
+                data-link-hint-target
+                expanded={expanded[id]}
+                onClick={() => setExpanded((current) => ({ ...current, [id]: !current[id] }))}
+                accessory={<span className="font-normal tabular-nums">{rows.length}</span>}
+              >
                 {title}
-                <span className="tabular-nums">{rows.length}</span>
-              </h2>
+              </CollapsibleSectionHeader>
+            </h2>
+            {expanded[id] && (
+              <ul className="divide-y divide-border/60">
+                {rows.map((item) => {
+                  const owner = parentKeyOf(item.thread);
+                  return (
+                    <li key={missionThreadKey(item.thread)}>
+                      <SideChatRow
+                        item={item}
+                        now={now}
+                        parent={owner ? listed.get(owner) : undefined}
+                        onSelect={onSelect}
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
             )}
-            <ul className="divide-y divide-border/60">
-              {rows.map((item) => {
-                const owner = parentKeyOf(item.thread);
-                return (
-                  <li key={missionThreadKey(item.thread)}>
-                    <MissionAgentCard
-                      item={item}
-                      now={now}
-                      compact
-                      parent={owner ? listed.get(owner) : undefined}
-                      onSelect={onSelect}
-                    />
-                  </li>
-                );
-              })}
-            </ul>
           </div>
         ))}
       </div>

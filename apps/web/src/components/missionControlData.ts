@@ -38,7 +38,6 @@ import { Atom } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useNowMinute } from "../hooks/useNowMinute";
 import {
-  useDelegatedUnderParent,
   useProjects,
   useQuietThreadProjection,
   useQuietThreadShells,
@@ -295,9 +294,7 @@ export function useMissionControlData(input: {
   const byProject = new Map(
     projects.map((p) => [projectKey({ environmentId: p.environmentId, projectId: p.id }), p]),
   );
-  const parents = filterVisibleThreadListThreads(threads, {
-    delegatedUnderParent: useDelegatedUnderParent(),
-  });
+  const parents = filterVisibleThreadListThreads(threads).filter((thread) => !thread.delegatedFrom);
   const visible = filteredProject
     ? parents.filter((thread) => byProject.get(projectKey(thread)) === filteredProject)
     : parents;
@@ -317,8 +314,7 @@ export function useMissionControlData(input: {
   const unread: MissionControlItem[] = [];
   const recentlyRead: MissionControlItem[] = [];
   for (const item of groups.recent) {
-    // A remote delegate can still be listed if its parent is unavailable.
-    if (item.unread && !item.thread.delegatedFrom) unread.push(item);
+    if (item.unread) unread.push(item);
     else recentlyRead.push(item);
   }
   const shelf = useOlderSettledShelf({

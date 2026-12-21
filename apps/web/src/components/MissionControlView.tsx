@@ -1,6 +1,7 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { parseThreadKey } from "@t3tools/client-runtime/state/entities";
+import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
@@ -36,7 +37,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatElapsedDurationLabel, formatRelativeTimeLabel } from "../timestampFormat";
 import type { Project, Thread } from "../types";
-import { MissionAgentCard, MissionAvatar, missionTeamAgents } from "./MissionControlTeam";
+import { MissionAvatar, missionTeamAgents } from "./MissionControlTeam";
 import { MissionSideChats, type MissionPanel } from "./MissionControlThreadPane";
 import { missionShortcutAllowed, useMissionNavigation } from "./missionControlNavigation";
 import { MissionControlTimeline } from "./MissionControlTimeline";
@@ -355,6 +356,8 @@ function ThreadRow({
   const hasDraft = useAtomValue(drafts, (map) => map.has(target));
   const [editing, setEditing] = useState(hasDraft);
   const activeChild = family?.working.find(needsInput);
+  const agentSet = new Set(agents);
+  const activeAgents = family?.working.filter((agent) => agentSet.has(agent)) ?? [];
   const statusItem = needsInput(item)
     ? item
     : (activeChild ?? (item.status === "ready" ? family?.working[0] : undefined) ?? item);
@@ -511,19 +514,33 @@ function ThreadRow({
           onSent={() => setEditing(false)}
         />
       )}
-      {activeChild && agents.includes(activeChild) && (
-        <div className="flex min-w-0 ps-10">
-          <Button
-            size="xs"
-            variant="ghost-warning"
-            data-link-hint-target
-            onClick={() => onOpen(thread, activeChild.thread)}
-          >
-            <GitForkIcon />
-            <span className="max-w-[55cqw] truncate" dir="auto">
-              {activeChild.thread.title}
-            </span>
-          </Button>
+      {activeAgents.length > 0 && (
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1">
+          {activeAgents.slice(0, 3).map((agent) => (
+            <Button
+              key={threadKey(agent)}
+              size="xs"
+              variant={needsInput(agent) ? "ghost-warning" : "ghost-muted"}
+              className="max-w-full"
+              data-link-hint-target
+              onClick={() => onOpen(thread, agent.thread)}
+            >
+              <GitForkIcon className={needsInput(agent) ? undefined : "text-info-foreground"} />
+              <span className="truncate" dir="auto">
+                {formatSubagentDisplayTitle(agent.thread.title)}
+              </span>
+            </Button>
+          ))}
+          {activeAgents.length > 3 && (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              data-link-hint-target
+              onClick={() => onOpen(thread, undefined, "agents")}
+            >
+              +{activeAgents.length - 3}
+            </Button>
+          )}
         </div>
       )}
     </article>
@@ -601,21 +618,12 @@ export function MissionControlView() {
   const activeFilter = filteredProject ? projectKey(filteredProject) : null;
   const attention: MissionControlItem[] = [];
   const running: MissionControlItem[] = [];
-  const teams = new Map<Thread, MissionControlItem[]>();
-  const workingAgents: { parent: Thread; agent: MissionControlItem }[] = [];
   for (const item of groups.working) {
     const family = childrenByParent.get(missionThreadKey(item.thread));
-    const agents = missionTeamAgents(item.thread, family);
-    teams.set(item.thread, agents);
-    for (const agent of agents) {
-      if (agent.status === "working" || agent.status === "preparing" || agent.status === "waiting")
-        workingAgents.push({ parent: item.thread, agent });
-    }
     if (needsInput(item) || family?.working.some(needsInput)) attention.push(item);
     else running.push(item);
   }
   const working = [...attention, ...running];
-  const workingCount = working.length + workingAgents.length;
   const visible = [
     ...(workingOpen ? working : []),
     ...(unreadOpen ? unread : []),
@@ -671,7 +679,7 @@ export function MissionControlView() {
   );
   const showInbox = !timeline;
   const withSummary = useMissionSummaries(
-    showInbox && workingOpen ? [...working, ...workingAgents.map(({ agent }) => agent)] : [],
+    showInbox && workingOpen ? working : [],
     showInbox ? [...(unreadOpen ? unread : []), ...(recentOpen ? recentlyRead : [])] : [],
     showInbox ? groups.older : [],
   );
@@ -684,10 +692,7 @@ export function MissionControlView() {
         now={now}
         family={childrenByParent.get(missionThreadKey(item.thread))}
         working={cards}
-        agents={
-          teams.get(item.thread) ??
-          missionTeamAgents(item.thread, childrenByParent.get(missionThreadKey(item.thread)))
-        }
+        agents={missionTeamAgents(item.thread, childrenByParent.get(missionThreadKey(item.thread)))}
         projectLabel={labels.get(projectKey(item.project)) ?? item.project.title}
         filtered={filteredProject === item.project}
         onOpen={openThread}
@@ -818,22 +823,13 @@ export function MissionControlView() {
           <div data-control-plane-inbox="" role="group" aria-label={gt`Inbox`}>
             <Section
               label={gt`Working`}
-              count={workingCount}
+              count={working.length}
               expanded={workingOpen}
               toggle={() => setWorkingOpen(!workingOpen)}
             >
-              {workingCount ? (
+              {working.length > 0 ? (
                 <div className="grid gap-3 pb-2 @3xl/control:grid-cols-2 @7xl/control:grid-cols-3">
                   {rows(working, true)}
-                  {workingAgents.map(({ parent, agent }) => (
-                    <MissionAgentCard
-                      key={threadKey(agent)}
-                      parent={parent}
-                      now={now}
-                      item={withSummary(agent)}
-                      onSelect={(child) => openThread(parent, child)}
-                    />
-                  ))}
                 </div>
               ) : (
                 <p className="px-2 pb-2 text-sm text-muted-foreground">{gt`No active threads`}</p>
