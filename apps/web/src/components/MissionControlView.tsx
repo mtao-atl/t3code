@@ -8,7 +8,6 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
-import { groupBy } from "effect/Array";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -45,8 +44,6 @@ import { MissionSideChats, type MissionPanel } from "./MissionControlThreadPane"
 import { missionShortcutAllowed, useMissionNavigation } from "./missionControlNavigation";
 import { MissionControlTimeline } from "./MissionControlTimeline";
 import { ProjectFavicon } from "./ProjectFavicon";
-import { useReviewRuns, useReviewSessions } from "./codeReview/useReviewRuns";
-import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { resolveThreadStatusPill, useThreadJumpHintsVisible } from "./Sidebar.logic";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import {
@@ -608,76 +605,10 @@ function Section({
   );
 }
 
-function Reviews({ projects }: { projects: readonly Project[] }) {
-  const gt = useGT();
-  const [expanded, setExpanded] = useAtom(reviewsOpenAtom);
-  const sessions = useReviewSessions().filter(({ entry }) =>
-    projects.some((p) => p.id === entry.projectId && p.environmentId === entry.environmentId),
-  );
-  const { runFor, statusFor } = useReviewRuns(expanded ? sessions.map(({ entry }) => entry) : []);
-  if (!sessions.length) return null;
-  return (
-    <Section
-      label={gt`Reviews`}
-      count={sessions.length}
-      expanded={expanded}
-      toggle={() => setExpanded(!expanded)}
-    >
-      {Object.values(
-        groupBy(sessions, ({ entry }) => entry.host + "/" + entry.repository.toLowerCase()),
-      ).map((group) => {
-        const { host, repository } = group[0].entry;
-        return (
-          <div role="group" aria-label={repository} key={host + "/" + repository} className="pb-2">
-            <h3 className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground">
-              <PullRequestGlyph.pullRequest className="size-3.5 shrink-0" />
-              {repository}
-              <span className="tabular-nums">{group.length}</span>
-            </h3>
-            <ul className="divide-y divide-border/60">
-              {group.map(({ entry, threadId }) => {
-                const run = runFor(entry);
-                const working = run?.status === "running" || run?.status === "starting";
-                const status = statusFor(entry, run);
-                return (
-                  <li key={threadId}>
-                    <Link
-                      to="/code-review"
-                      search={{ reviewSession: threadId }}
-                      className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-accent/50"
-                    >
-                      <span className="shrink-0 ps-5 text-xs tabular-nums text-muted-foreground">
-                        #{entry.number}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                        {entry.title}
-                      </span>
-                      <span
-                        className={cn(
-                          "text-xs text-muted-foreground",
-                          working && "text-info-foreground",
-                          run?.status === "failed" && "text-destructive-foreground",
-                        )}
-                      >
-                        {status}
-                      </span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        );
-      })}
-    </Section>
-  );
-}
-
 // The inbox unmounts while a thread is open. Remember the view to return to in this window.
 const timelineAtom = Atom.make(false).pipe(Atom.keepAlive);
 const filterKeyAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
 const workingOpenAtom = Atom.make(true).pipe(Atom.keepAlive);
-const reviewsOpenAtom = Atom.make(true).pipe(Atom.keepAlive);
 const unreadOpenAtom = Atom.make(true).pipe(Atom.keepAlive);
 const recentOpenAtom = Atom.make(true).pipe(Atom.keepAlive);
 const olderExpandedAtom = Atom.make(false).pipe(Atom.keepAlive);
@@ -939,7 +870,6 @@ export function MissionControlView() {
                 <p className="px-2 pb-2 text-sm text-muted-foreground">{gt`No active threads`}</p>
               )}
             </Section>
-            <Reviews projects={data.scopedProjects} />
             {unread.length > 0 && (
               <Section
                 label={gt`Unread results`}

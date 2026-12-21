@@ -1,3 +1,4 @@
+import { useAtom } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   rememberPullRequestHosts,
@@ -7,8 +8,10 @@ import {
 } from "@t3tools/client-runtime/pull-request-list-merge";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestListInput } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
+import * as Schema from "effect/Schema";
+import { Atom } from "effect/reactivity";
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -27,6 +30,7 @@ import {
 import { Activity, lazy, Suspense, useEffect, useState } from "react";
 
 import { isElectron } from "~/env";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { useServerConfigs } from "~/state/entities";
@@ -71,13 +75,16 @@ import { ReviewActionButton } from "./ReviewActionButton";
 import { ReviewAgentSettings, useReviewInstructions } from "./ReviewAgentSettings";
 import { ReviewBatchActions } from "./ReviewBatchActions";
 import { isReviewPosted, ReviewDrafts } from "./ReviewDrafts";
+import { ReviewRepositoryFilter, ReviewRepositoryPin } from "./ReviewRepositoryFilter";
 import { reviewKey, type ReviewEntry, type ReviewRun } from "./reviewRun";
-import { useReviewRuns } from "./useReviewRuns";
+import { useReviewRuns, useReviewSessions } from "./useReviewRuns";
 
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const PAGE_SIZE = 25;
 const MAX_PAGE_SIZE = 500;
 const search = { involvement: "reviewing", state: "open" } as const;
+const reviewsOpenAtom = Atom.make(true).pipe(Atom.keepAlive);
+const PinnedRepositories = Schema.Array(Schema.String);
 
 function useReviewQueue(host: string) {
   const [reads, setReads] = useState<ReadonlyMap<EnvironmentId, PullRequestHostRead>>(
@@ -87,6 +94,7 @@ function useReviewQueue(host: string) {
     environmentQueries,
     preferredEnvironmentQueries,
     queryEnvironmentIds,
+    projects,
     projectsKnown,
     assignmentKey,
     expectedHosts,
@@ -155,6 +163,8 @@ function useReviewQueue(host: string) {
     data?.truncatedEnvironments.filter((env) => !cursors[env] && limit < MAX_PAGE_SIZE) ?? [];
   return {
     entries,
+    byKey: rows,
+    projects,
     hosts,
     errors,
     pending: !projectsKnown || refreshing || query.isPending,
@@ -484,8 +494,108 @@ type ReviewRow = {
   status: string;
 };
 
+function byRepository<T extends { entry: ReviewEntry }>(
+  rows: readonly T[],
+  pinned: ReadonlySet<string>,
+) {
+  return Object.entries(groupBy(rows, ({ entry }) => entry.repository.toLowerCase())).sort(
+    ([a], [b]) => Number(pinned.has(b)) - Number(pinned.has(a)),
+  );
+}
+
+function ReviewActivity({
+  sessions,
+  expanded,
+  toggle,
+  pinned,
+  togglePin,
+  runFor,
+  statusFor,
+}: {
+  sessions: ReturnType<typeof useReviewSessions>;
+  expanded: boolean;
+  toggle: () => void;
+  pinned: ReadonlySet<string>;
+  togglePin: (id: string) => void;
+} & Pick<ReturnType<typeof useReviewRuns>, "runFor" | "statusFor">) {
+  const gt = useGT();
+  if (!sessions.length) return null;
+  return (
+    <section aria-label={gt`Reviews`} className="mb-4 border-b pb-2">
+      <h2>
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={expanded}
+          className="flex w-full cursor-pointer items-center gap-2 py-2 text-sm font-medium"
+        >
+          <ChevronDownIcon className={cn("size-3", !expanded && "-rotate-90")} />
+          {gt`Reviews`}
+          <span className="text-xs text-muted-foreground tabular-nums">{sessions.length}</span>
+        </button>
+      </h2>
+      {expanded && (
+        <div className="max-h-[32dvh] overflow-y-auto">
+          {byRepository(sessions, pinned).map(([id, group]) => {
+            const { repository } = group[0].entry;
+            return (
+              <div role="group" aria-label={repository} key={id} className="pb-2">
+                <div className="flex items-center gap-1 px-2 text-xs text-muted-foreground">
+                  <h3 className="flex min-w-0 items-center gap-2">
+                    <PullRequestGlyph.pullRequest className="size-3.5 shrink-0" />
+                    <span className="truncate">{repository}</span>
+                    <span className="tabular-nums">{group.length}</span>
+                  </h3>
+                  <ReviewRepositoryPin
+                    name={repository}
+                    pinned={pinned.has(id)}
+                    onClick={() => togglePin(id)}
+                  />
+                </div>
+                <ul className="divide-y divide-border/60">
+                  {group.map(({ entry, threadId }) => {
+                    const run = runFor(entry);
+                    const working = run?.status === "running" || run?.status === "starting";
+                    return (
+                      <li key={threadId}>
+                        <Link
+                          to="/code-review"
+                          search={{ reviewSession: threadId }}
+                          className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-accent/50"
+                        >
+                          <span className="shrink-0 ps-5 text-xs tabular-nums text-muted-foreground">
+                            #{entry.number}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                            {entry.title}
+                          </span>
+                          <span
+                            className={cn(
+                              "shrink-0 text-xs text-muted-foreground",
+                              working && "text-info-foreground",
+                              run?.status === "failed" && "text-destructive-foreground",
+                            )}
+                          >
+                            {statusFor(entry, run)}
+                          </span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ReviewRepository({
   rows,
+  pinned,
+  togglePin,
   expanded,
   toggle,
   checked,
@@ -494,6 +604,8 @@ function ReviewRepository({
   launch,
 }: {
   rows: [ReviewRow, ...ReviewRow[]];
+  pinned: boolean;
+  togglePin: () => void;
   expanded: boolean;
   toggle: () => void;
   checked: ReadonlySet<string> | null;
@@ -528,19 +640,22 @@ function ReviewRepository({
             }}
           />
         )}
-        <h3 className="col-span-2 min-w-0">
-          <button
-            type="button"
-            className="flex w-full cursor-pointer items-center gap-1.5 text-sm font-medium text-foreground"
-            aria-expanded={expanded}
-            onClick={toggle}
-          >
-            <ChevronDownIcon className={cn("size-3 shrink-0", !expanded && "-rotate-90")} />
-            <Icon className="size-3.5 shrink-0" />
-            <span className="truncate">{repository}</span>
-            <span className="tabular-nums text-muted-foreground">{rows.length}</span>
-          </button>
-        </h3>
+        <div className="col-span-2 flex min-w-0 items-center gap-1">
+          <h3 className="min-w-0">
+            <button
+              type="button"
+              className="flex w-full cursor-pointer items-center gap-1.5 text-sm font-medium text-foreground"
+              aria-expanded={expanded}
+              onClick={toggle}
+            >
+              <ChevronDownIcon className={cn("size-3 shrink-0", !expanded && "-rotate-90")} />
+              <Icon className="size-3.5 shrink-0" />
+              <span className="truncate">{repository}</span>
+              <span className="tabular-nums text-muted-foreground">{rows.length}</span>
+            </button>
+          </h3>
+          <ReviewRepositoryPin name={repository} pinned={pinned} onClick={togglePin} />
+        </div>
         <span className="col-end-[-1] text-center">{gt({
           context: "CI builds column",
         })`Builds`}</span>
@@ -627,19 +742,28 @@ function ReviewRepository({
   );
 }
 
-export function CodeReviewPage({ initialReview }: { initialReview?: ReviewEntry | undefined }) {
+export function CodeReviewPage({ reviewSession }: { reviewSession?: string | undefined }) {
   const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
-  const [host, setHost] = useState(initialReview?.host ?? "bitbucket.org");
-  const [selection, select] = useState<{ entry: ReviewEntry; showReview: boolean } | null>(
-    initialReview ? { entry: initialReview, showReview: true } : null,
-  );
+  const sessions = useReviewSessions();
+  const linked = sessions.find((session) => session.threadId === reviewSession)?.entry;
+  const [host, setHost] = useState(linked?.host ?? "bitbucket.org");
+  const [opened, select] = useState<{ entry: ReviewEntry; showReview: boolean } | null>(null);
+  const selection = linked ? { entry: linked, showReview: true } : opened;
   const queue = useReviewQueue(host);
   const selected = selection
-    ? (queue.entries.find((entry) => reviewKey(entry) === reviewKey(selection.entry)) ??
-      selection.entry)
+    ? (queue.byKey.get(reviewKey(selection.entry)) ?? selection.entry)
     : undefined;
+  const [expanded, setExpanded] = useAtom(reviewsOpenAtom);
+  const [pins, setPins] = useLocalStorage("t3code:review-pins:v1:" + host, [], PinnedRepositories);
+  const pinned = new Set(pins);
+  function togglePin(id: string) {
+    setPins((previous) =>
+      previous.includes(id) ? previous.filter((pin) => pin !== id) : [...previous, id],
+    );
+  }
+  const [repoFilter, setRepoFilter] = useState<string[]>([]);
   const [text, setText] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [checked, setChecked] = useState<ReadonlySet<string> | null>(null);
@@ -661,21 +785,48 @@ export function CodeReviewPage({ initialReview }: { initialReview?: ReviewEntry 
     );
   }, [selecting]);
   const [instructions] = useReviewInstructions();
-  const { runFor, statusFor, start, stop } = useReviewRuns(selected ? [selected] : queue.entries);
   const filter = text.trim().toLocaleLowerCase();
-  const rows = (selected ? [] : queue.entries)
+  function matches(entry: ReviewEntry) {
+    if (repoFilter.length && !repoFilter.includes(entry.repository.toLowerCase())) return false;
+    return (
+      !filter ||
+      [entry.title, entry.repository, "#" + entry.number, entry.author?.name, entry.author?.login]
+        .join(" ")
+        .toLocaleLowerCase()
+        .includes(filter)
+    );
+  }
+  // Saved reviews can outlive a request or be outside the loaded pages.
+  const activity = (selected ? [] : sessions)
     .filter(
-      (entry) =>
-        !filter ||
-        [entry.title, entry.repository, "#" + entry.number, entry.author?.name, entry.author?.login]
-          .join(" ")
-          .toLocaleLowerCase()
-          .includes(filter),
+      ({ entry }) =>
+        entry.host === host &&
+        queue.projects.some(
+          (p) => p.id === entry.projectId && p.environmentId === entry.environmentId,
+        ),
     )
-    .map((entry) => {
-      const run = runFor(entry);
-      return { key: reviewKey(entry), entry, run, status: statusFor(entry, run) };
-    });
+    .map((session) => ({
+      ...session,
+      entry: queue.byKey.get(reviewKey(session.entry)) ?? session.entry,
+    }));
+  const repositories = new Map(repoFilter.map((id) => [id, id]));
+  for (const { entry } of activity)
+    repositories.set(entry.repository.toLowerCase(), entry.repository);
+  for (const entry of queue.entries)
+    repositories.set(entry.repository.toLowerCase(), entry.repository);
+  const visibleActivity = activity.filter(({ entry }) => matches(entry));
+  const requests = selected ? [] : queue.entries.filter(matches);
+  const { runFor, statusFor, start, stop } = useReviewRuns(
+    selected
+      ? [selected]
+      : expanded
+        ? [...requests, ...visibleActivity.map(({ entry }) => entry)]
+        : requests,
+  );
+  const rows = requests.map((entry) => {
+    const run = runFor(entry);
+    return { key: reviewKey(entry), entry, run, status: statusFor(entry, run) };
+  });
   const marked = rows.filter(
     (row) => checked?.has(row.key) && !collapsed[row.entry.repository.toLowerCase()],
   );
@@ -733,7 +884,7 @@ export function CodeReviewPage({ initialReview }: { initialReview?: ReviewEntry 
           showReview={selection.showReview}
           back={() => {
             select(null);
-            if (initialReview) void navigate({ to: "/code-review", replace: true });
+            if (reviewSession) void navigate({ to: "/code-review", replace: true });
           }}
           start={() => launch(selected)}
           stop={(run) => void command(() => stop(run))}
@@ -757,6 +908,7 @@ export function CodeReviewPage({ initialReview }: { initialReview?: ReviewEntry 
                 onValueChange={(value) => {
                   if (value) {
                     setHost(value);
+                    setRepoFilter([]);
                     setText("");
                     setChecked(null);
                   }
@@ -792,32 +944,47 @@ export function CodeReviewPage({ initialReview }: { initialReview?: ReviewEntry 
             className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6 @lg/review:px-8"
           >
             <div className="mx-auto max-w-5xl">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <ReviewRepositoryFilter
+                  repositories={repositories}
+                  pinned={pinned}
+                  selected={repoFilter}
+                  onChange={setRepoFilter}
+                />
+                <InputGroup className="w-full @lg/review:w-60">
+                  <InputGroupAddon>
+                    <SearchIcon />
+                  </InputGroupAddon>
+                  <Input
+                    type="search"
+                    size="compact"
+                    aria-label={gt`Search pull requests`}
+                    placeholder={gt`Search PRs`}
+                    value={text}
+                    onValueChange={setText}
+                    unstyled
+                  />
+                </InputGroup>
+              </div>
+              <ReviewActivity
+                sessions={visibleActivity}
+                expanded={expanded}
+                toggle={() => setExpanded(!expanded)}
+                pinned={pinned}
+                togglePin={togglePin}
+                runFor={runFor}
+                statusFor={statusFor}
+              />
               <div className="mb-4 flex flex-wrap items-center gap-3">
                 <h2 className="text-lg font-semibold">{gt`My review requests`}</h2>
                 <span className="me-auto text-xs text-muted-foreground tabular-nums">{gt`${{ count: rows.length }} open`}</span>
-                <div className="flex w-full items-center gap-2 @lg/review:w-auto">
-                  <InputGroup className="@lg/review:w-60">
-                    <InputGroupAddon>
-                      <SearchIcon />
-                    </InputGroupAddon>
-                    <Input
-                      type="search"
-                      size="compact"
-                      aria-label={gt`Search pull requests`}
-                      placeholder={gt`Search PRs`}
-                      value={text}
-                      onValueChange={setText}
-                      unstyled
-                    />
-                  </InputGroup>
-                  <ReviewActionButton
-                    label={gt`Select PRs`}
-                    aria-pressed={selecting}
-                    onClick={() => setChecked(selecting ? null : new Set())}
-                  >
-                    <ListChecksIcon className={selecting ? "text-primary" : undefined} />
-                  </ReviewActionButton>
-                </div>
+                <ReviewActionButton
+                  label={gt`Select PRs`}
+                  aria-pressed={selecting}
+                  onClick={() => setChecked(selecting ? null : new Set())}
+                >
+                  <ListChecksIcon className={selecting ? "text-primary" : undefined} />
+                </ReviewActionButton>
               </div>
               <ReviewBatchActions
                 rows={marked}
@@ -832,20 +999,20 @@ export function CodeReviewPage({ initialReview }: { initialReview?: ReviewEntry 
                 </p>
               )}
               <section aria-label={gt`My review requests`}>
-                {Object.entries(groupBy(rows, ({ entry }) => entry.repository.toLowerCase())).map(
-                  ([id, group]) => (
-                    <ReviewRepository
-                      key={id}
-                      rows={group}
-                      expanded={!collapsed[id]}
-                      toggle={() => setCollapsed({ ...collapsed, [id]: !collapsed[id] })}
-                      checked={checked}
-                      check={check}
-                      open={(entry, showReview) => select({ entry, showReview })}
-                      launch={launch}
-                    />
-                  ),
-                )}
+                {byRepository(rows, pinned).map(([id, group]) => (
+                  <ReviewRepository
+                    key={id}
+                    rows={group}
+                    pinned={pinned.has(id)}
+                    togglePin={() => togglePin(id)}
+                    expanded={!collapsed[id]}
+                    toggle={() => setCollapsed({ ...collapsed, [id]: !collapsed[id] })}
+                    checked={checked}
+                    check={check}
+                    open={(entry, showReview) => select({ entry, showReview })}
+                    launch={launch}
+                  />
+                ))}
               </section>
               <div
                 role="status"
@@ -856,7 +1023,9 @@ export function CodeReviewPage({ initialReview }: { initialReview?: ReviewEntry 
                 ) : (
                   rows.length === 0 &&
                   !queue.errors.length &&
-                  (filter ? gt`No matching pull requests.` : gt`No open review requests.`)
+                  (filter || repoFilter.length
+                    ? gt`No matching pull requests.`
+                    : gt`No open review requests.`)
                 )}
                 {queue.more && !queue.pending && (
                   <Button

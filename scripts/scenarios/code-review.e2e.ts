@@ -71,6 +71,7 @@ test(
           payload: PullRequestListInput & {
             type: string;
             number: number;
+            action?: string;
             verdict: string;
             runId: string;
             threadId: string;
@@ -122,6 +123,8 @@ test(
             return reply(null, "The head moved while approving.");
           if (payload.verdict)
             sessionStorage.setItem(payload.host + "#" + payload.number, payload.verdict);
+          if (payload.action === "close")
+            sessionStorage.setItem(payload.host + "#" + payload.number, "closed");
           return reply(null);
         }
         if (tag === "pullRequests.linkedThreads") return reply({ threads: [] });
@@ -242,7 +245,9 @@ test(
           }
           if (payload.involvement !== "reviewing") sessionStorage.setItem("unscoped", "yes");
           return reply({
-            entries,
+            entries: entries.filter(
+              (entry) => sessionStorage.getItem(host + "#" + entry.number) !== "closed",
+            ),
             viewers: { [host]: "demo" },
             providers: [
               {
@@ -345,9 +350,12 @@ test(
     await expect(screen.getByText("Unassigned change", { exact: true })).toHaveCount(0);
     await screen.getByRole("button", "Code Review", { exact: true }).tap();
     const queue = screen.getByRole("region", "My review requests");
+    const reviews = screen.getByRole("region", "Reviews");
+    const repositories = screen.getByRole("button", /^Repository: /);
     const selectPRs = screen.getByRole("button", "Select PRs");
     const checkboxes = queue.getByRole("checkbox");
     await expect(queue.getByRole("listitem")).toHaveCount(3);
+    await expect(reviews).toHaveCount(0);
     await expect(checkboxes).toHaveCount(0);
     const demo = queue.getByRole("group", "example/demo");
     await expect(demo.getByRole("listitem")).toHaveCount(2);
@@ -400,7 +408,7 @@ test(
       ),
     ).toEqual(["", "", "", "", ""]);
     await app.screenshot("review-selected");
-    await demo.getByRole("button", /example\/demo/).tap();
+    await demo.getByRole("button", /^example\/demo/).tap();
     await expect(demo.getByRole("listitem")).toHaveCount(0);
     await expect(screen.getByText("2 selected")).toHaveCount(0);
     await markDemo.tap();
@@ -411,9 +419,29 @@ test(
     await expect(queue.getByRole("listitem")).toHaveCount(1);
     await expect(screen.getByText("1 selected")).toBeVisible();
     await search.fill("");
+    const firstRepo = queue.getByRole("group").first();
+    await expect(firstRepo).toHaveAttribute("aria-label", "example/demo");
+    await queue.getByRole("button", "Pin example/tools").tap();
+    await expect(firstRepo).toHaveAttribute("aria-label", "example/tools");
+    await repositories.tap();
+    const toolsOption = screen.getByRole("menuitemcheckbox", "example/tools");
+    const demoOption = screen.getByRole("menuitemcheckbox", "example/demo");
+    await toolsOption.tap();
+    await expect(queue.getByRole("listitem")).toHaveCount(1);
+    await expect(demo).toHaveCount(0);
+    await expect(screen.getByText("1 selected")).toHaveCount(0);
+    await demoOption.tap();
+    await expect(queue.getByRole("listitem")).toHaveCount(3);
+    await expect(repositories.getByText("+1", { exact: true })).toBeVisible();
+    await expect(screen.getByText("1 selected")).toHaveCount(0);
+    await app.screenshot("filter-repositories");
+    await demoOption.tap();
+    await browser.keyboard.press("Escape");
     const hosts = screen.getByRole("combobox", "Pull request host");
     await hosts.tap();
     await screen.getByRole("option", "GitHub").tap();
+    await expect(firstRepo).toHaveAttribute("aria-label", "example/demo");
+    await expect(queue.getByRole("button", "Pin example/tools")).toBeVisible();
     await expect(checkboxes).toHaveCount(0);
     await expect(screen.getByText("1 selected")).toHaveCount(0);
     await queue.getByRole("button", /GitHub Keep search filters/).tap();
@@ -593,15 +621,28 @@ test(
     expect(sent.instructions).toContain("$review");
     expect(sent.instructions).toContain(instructions);
     await t3.open("/mission-control");
-    const reviews = screen.getByRole("region", "Reviews");
-    await expect(reviews.getByText("Drafts ready")).toBeVisible();
+    await expect(screen.getByRole("region", "Working")).toBeVisible();
+    await expect(reviews).toHaveCount(0);
     await expect(screen.getByText("Review example/demo#17", { exact: true })).toHaveCount(0);
-    await app.screenshot("control-plane-reviews");
+    await t3.open("/code-review");
+    await expect(firstRepo).toHaveAttribute("aria-label", "example/tools");
+    await expect(reviews.getByText("Drafts ready")).toBeVisible();
+    const toggleReviews = reviews.getByRole("button", /^Reviews/);
+    await toggleReviews.tap();
+    await expect(reviews.getByRole("link")).toHaveCount(0);
+    await toggleReviews.tap();
+    await repositories.tap();
+    await demoOption.tap();
+    await browser.keyboard.press("Escape");
+    await app.screenshot("review-activity");
     await reviews.getByRole("link", /Handle stale sessions/).tap();
     await expect(screen.getByText(comment)).toBeVisible();
     expect(await browser.evaluate(() => location.pathname)).toBe("/code-review");
     await screen.getByRole("button", "Code Review", { exact: true }).last().tap();
     await expect(demo.getByText("· Drafts ready")).toBeVisible();
+    await expect(queue.getByRole("listitem")).toHaveCount(2);
+    await repositories.tap();
+    await screen.getByRole("menuitemcheckbox", "All repositories").tap();
     await expect(demo.getByText("· You approved")).toBeVisible();
     await screen.getByRole("button", "1 draft").tap();
     await screen.getByRole("button", "Preview post (1)").tap();
@@ -631,6 +672,9 @@ test(
     await screen.getByRole("button", "Run reviews (2)").tap();
     await expect(screen.getByRole("status", "Review agent")).toHaveCount(0);
     await expect(queue.getByText("· Reviewing")).toHaveCount(2);
+    await expect(reviews.getByText("Reviewing", { exact: true })).toHaveCount(2);
+    await expect(reviews.getByText("Posted", { exact: true })).toBeVisible();
+    await expect(reviews.getByRole("group").first()).toHaveAttribute("aria-label", "example/tools");
     await expect(demo.getByRole("listitem")).toHaveCount(2);
     await expect(demo.getByText("· Posted")).toBeVisible();
     const ids = await browser.evaluate(() =>
@@ -660,10 +704,20 @@ test(
     await screen.getByRole("button", "Decline", { exact: true }).tap();
     await decline.getByRole("button", "Decline", { exact: true }).tap();
     await expect(decline).toHaveCount(0);
-    await t3.open("/mission-control");
+    await expect(screen.getByText("Pull request closed")).toBeVisible();
+    await t3.open("/code-review");
+    await expect(queue.getByRole("listitem")).toHaveCount(1);
     await expect(reviews.getByRole("group", "example/demo").getByRole("link")).toHaveCount(2);
     await expect(reviews.getByRole("group", "example/tools").getByRole("link")).toHaveCount(1);
     await app.screenshot("reviews-by-repo");
+    await repositories.tap();
+    await toolsOption.tap();
+    await browser.keyboard.press("Escape");
+    await expect(queue.getByRole("listitem")).toHaveCount(0);
+    await expect(reviews.getByRole("link")).toHaveCount(1);
+    await reviews.getByRole("button", "Unpin example/tools").tap();
+    await reviews.getByRole("link", /Update the release tooling/).tap();
+    await expect(screen.getByRole("button", "Open pull request")).toBeVisible();
     expect((await writes()).slice(6)).toMatchObject([
       {
         host: "bitbucket.org",

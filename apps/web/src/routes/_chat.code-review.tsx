@@ -1,6 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CodeReviewPage } from "../components/codeReview/CodeReviewPage";
-import { useReviewSessions } from "../components/codeReview/useReviewRuns";
 
 export const Route = createFileRoute("/_chat/code-review")({
   validateSearch: (search): { reviewSession?: string } =>
@@ -10,7 +9,5 @@ export const Route = createFileRoute("/_chat/code-review")({
 
 function ReviewRoute() {
   const { reviewSession } = Route.useSearch();
-  const sessions = useReviewSessions();
-  const entry = sessions.find((session) => session.threadId === reviewSession)?.entry;
-  return <CodeReviewPage key={reviewSession} initialReview={entry} />;
+  return <CodeReviewPage reviewSession={reviewSession} />;
 }

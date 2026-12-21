@@ -52,7 +52,7 @@ import {
 } from "./reviewRun";
 
 // Keep conversation text and review output on the environment. Save just the list
-// row alongside the handle so Control Plane can reopen a PR outside the first page.
+// row alongside the handle so Code Review can reopen a PR outside the current queue.
 const storageKey = "t3code:review-runs:v1";
 const Handle = Schema.Struct({
   environmentId: EnvironmentId,
