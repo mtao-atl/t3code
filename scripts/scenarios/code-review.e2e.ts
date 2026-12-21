@@ -209,7 +209,10 @@ test(
               body: bitbucket
                 ? "Retry the request with the current session."
                 : "Restore the saved filters when reopening search.",
-              headSha: payload.number === 18 ? "c".repeat(40) : headSha,
+              headSha:
+                payload.number === 18
+                  ? "c".repeat(40)
+                  : (sessionStorage.getItem("head:" + payload.number) ?? headSha),
               ...(bitbucket ? {} : { baseComparison: "behind" as const }),
               changedFiles: 1,
               mergedAt: null,
@@ -319,14 +322,26 @@ test(
             value: {
               headSha,
               notes: [
+                "## Session refresh",
+                "",
                 "Checked the session lifetime.",
+                "",
                 "```html",
                 '<svg viewBox="0 0 600 92" role="img" aria-label="Retry with a fresh session">',
                 '<g fill="none" stroke="currentColor" opacity=".45"><rect x="4" y="18" width="156" height="54" rx="8"/><rect x="440" y="18" width="156" height="54" rx="8"/><path d="M160 45h56l-6 -6m6 6-6 6M380 45h60l-6 -6m6 6-6 6"/></g>',
                 '<rect x="220" y="18" width="160" height="54" fill="#397de0" fill-opacity=".18" rx="8"/>',
                 '<g fill="currentColor" text-anchor="middle"><text x="82" y="50">401 response</text><text x="300" y="50">Refresh session</text><text x="518" y="50">Retry request</text></g></svg>',
                 "```",
+                "",
                 "The retry currently uses the expired session.",
+                "",
+                "- **Impact** — the next request also returns `401`.",
+                "- **Fix** — refresh the session before retrying.",
+                "",
+                "| Scenario | Result |",
+                "| --- | --- |",
+                "| Expired session | Reproduced |",
+                "| Valid session | Passed |",
               ].join("\n"),
               findings: [
                 {
@@ -618,6 +633,8 @@ test(
     await expect(screen.getByText(comment)).toBeVisible();
     await app.screenshot("inline-draft");
     await screen.getByRole("button", "Review notes").tap();
+    await expect(screen.getByRole("heading", "Session refresh")).toBeVisible();
+    await expect(screen.getByRole("cell", "Reproduced")).toBeVisible();
     await expect(screen.getByText("Checked the session lifetime.")).toBeVisible();
     await expect(screen.getByText("The retry currently uses the expired session.")).toBeVisible();
     await expect(browser.locator('iframe[title="Review notes"]')).toBeVisible();
@@ -633,7 +650,9 @@ test(
     await screen.getByRole("button", "1 draft").tap();
     await expect(screen.getByText("Checked the session lifetime.")).toBeVisible();
     await screen.getByRole("button", "Preview post (1)").tap();
-    await expect(screen.getByRole("button", "Post to Bitbucket")).toBeVisible();
+    const postComments = screen.getByRole("button", "Post to Bitbucket");
+    await expect(postComments).toBeVisible();
+    await expect(screen.getByRole("heading", "Session refresh")).toHaveCount(0);
     await expect(screen.getByText(comment)).toBeVisible();
     await screen.getByRole("button", "Edit drafts").tap();
     await expect(screen.getByRole("button", "Edit draft")).toBeVisible();
@@ -646,6 +665,7 @@ test(
     expect(sent.unscoped).toBe(null);
     expect(sent.linked).toBe("https://bitbucket.org/example/demo/pull-requests/17");
     expect(sent.instructions).toContain("$review");
+    expect(sent.instructions).toContain("Markdown");
     expect(sent.instructions).toContain("```html");
     expect(sent.instructions).toContain(instructions);
     await t3.open("/mission-control");
@@ -663,6 +683,10 @@ test(
     await reviews.getByRole("button", "Settle thread").tap();
     await expect(reviews).toHaveCount(0);
     await expect(demo.getByText("· Drafts ready")).toBeVisible();
+    await browser.evaluate(() => {
+      sessionStorage.setItem("head:17", "d".repeat(40));
+      return null;
+    });
     await t3.open("/code-review");
     await expect(settled).toBeVisible();
     await expect(reviews).toHaveCount(0);
@@ -691,9 +715,23 @@ test(
     await screen.getByRole("button", "1 draft").tap();
     await screen.getByRole("button", "Preview post (1)").tap();
     await expect(screen.getByText(comment)).toBeVisible();
+    const checkComments = screen.getByRole("checkbox", /checked these comments/);
+    await expect(screen.getByText("b".repeat(12))).toBeVisible();
+    await expect(screen.getByText("d".repeat(12))).toBeVisible();
+    await expect(postComments).toBeDisabled();
+    await checkComments.tap();
+    // A second push must invalidate the confirmation even while the preview stays open.
+    await browser.evaluate(() => {
+      sessionStorage.setItem("head:17", "e".repeat(40));
+      return null;
+    });
+    await screen.getByRole("button", "Refresh", { exact: true }).tap();
+    await expect(screen.getByText("e".repeat(12))).toBeVisible();
+    await expect(postComments).toBeDisabled();
+    await checkComments.tap();
     await app.screenshot("confirm-comments");
     expect(await browser.evaluate(() => sessionStorage.getItem("posted"))).toBe(null);
-    await screen.getByRole("button", "Post to Bitbucket").tap();
+    await postComments.tap();
     await expect(screen.getByText("Comments posted to Bitbucket.")).toBeVisible();
     expect(
       await browser.evaluate(() => JSON.parse(sessionStorage.getItem("posted") ?? "null")),
@@ -702,7 +740,7 @@ test(
       repository: "example/demo",
       number: 17,
       verdict: "comment",
-      expectedHeadSha: "b".repeat(40),
+      expectedHeadSha: "e".repeat(40),
       comments: [{ path: "session.ts", body: comment, position: { newLine: 2 } }],
     });
     await screen.getByRole("button", "Code Review", { exact: true }).last().tap();

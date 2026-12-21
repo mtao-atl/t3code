@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { excerptRows, fileDiffRows } from "@t3tools/client-runtime/review-guide-tour";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -11,7 +12,7 @@ import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, EyeIcon, PencilIcon, RefreshCwIcon, SendIcon } from "lucide-react";
-import { lazy, Suspense, useContext, useState, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useState } from "react";
 
 import {
   readLocalStorageValue,
@@ -20,12 +21,15 @@ import {
 } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
 import { resolveDiffReviewPosition } from "~/reviewCommentContext";
+import { useProject } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import ChatMarkdown from "../ChatMarkdown";
 import { useGuideDiffFiles } from "../pullRequest/guide/useGuideDiffFiles";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
+import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
 import { pullRequestPanelReference } from "../pullRequest/usePullRequestDetail";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -34,32 +38,23 @@ import { reviewKey, type ReviewEntry, type ReviewFinding, type ReviewResult } fr
 
 const DocumentPages = lazy(() => import("../files/DocumentPages"));
 
-function ReviewNotes({ notes }: { notes: string }) {
+function ReviewNotes({ entry, notes }: { entry: ReviewEntry; notes: string }) {
   const gt = useGT();
-  const blocks: ReactNode[] = [];
-  let start = 0;
-  function appendText(end: number) {
-    const text = notes.slice(start, end).trim();
-    if (text)
-      blocks.push(
-        <p key={start} className="text-sm whitespace-pre-wrap wrap-anywhere">
-          {text}
-        </p>,
-      );
-  }
-  for (const match of notes.matchAll(
-    /^ {0,3}```html[ \t]*\r?\n([\s\S]*?)^ {0,3}```[ \t]*\r?$/gim,
-  )) {
-    appendText(match.index);
-    blocks.push(
-      <Suspense key={match.index} fallback={null}>
-        <DocumentPages html={match[1]!} name={gt`Review notes`} output="diagram" />
-      </Suspense>,
-    );
-    start = match.index + match[0].length;
-  }
-  appendText(notes.length);
-  return blocks;
+  const project = useProject(scopeProjectRef(entry.environmentId, entry.projectId));
+  return (
+    <ChatMarkdown
+      text={notes}
+      cwd={project?.workspaceRoot}
+      environmentId={entry.environmentId}
+      headingLevelOffset={2}
+      parseRawHtml={false}
+      renderHtmlFence={(html) => (
+        <Suspense fallback={null}>
+          <DocumentPages html={html} name={gt`Review notes`} output="diagram" />
+        </Suspense>
+      )}
+    />
+  );
 }
 
 const Change = Schema.Struct({
@@ -155,7 +150,10 @@ function DraftEditor({
     writeLocalStorageValue(storageKey, next, initial, Session, { keepRejected: true });
   const [notes, setNotes] = useState(review.findings.length === 0);
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
-  const [preview, setPreview] = useState<PreviewComment[] | null>(null);
+  const [preview, setPreview] = useState<{
+    comments: PreviewComment[];
+    confirmedHead: string | null;
+  } | null>(null);
   const registry = useContext(RegistryContext);
   const pending = postingAtom(storageKey);
   const posting = useAtomValue(pending);
@@ -175,13 +173,25 @@ function DraftEditor({
       : null,
   );
   const pr = detail.data;
-  const sameHead = pr?.headSha?.toLowerCase() === review.headSha.toLowerCase();
+  const head = pr?.headSha?.toLowerCase();
+  const reviewed = review.headSha.toLowerCase();
+  // A Bitbucket PR can identify the reviewed commit by its 12-digit prefix.
+  const sameHead =
+    head === reviewed ||
+    (provider === "bitbucket" && head?.length === 12 && reviewed.startsWith(head));
+  const changed =
+    provider === "bitbucket" &&
+    pr?.state === "open" &&
+    !sameHead &&
+    !!head &&
+    /^(?:[a-f0-9]{12}|[a-f0-9]{40}|[a-f0-9]{64})$/.test(head);
+  const targetHead = pr?.state === "open" && (sameHead || changed) ? head : undefined;
   const diff = useGuideDiffFiles({
     environmentId,
     reference,
-    headSha: review.headSha,
+    headSha: targetHead ?? reviewed,
     wantedPaths:
-      needDiff && sameHead && !notes
+      needDiff && targetHead && !notes
         ? findings.filter(({ status }) => status === "include").map(({ finding }) => finding.path)
         : [],
   });
@@ -189,7 +199,9 @@ function DraftEditor({
     if (!needDiff) return null;
     if (detail.error || diff.error) return detail.error ?? diff.error;
     if (!pr || detail.isPending || diff.loading) return gt`Checking the reviewed changes…`;
-    if (!sameHead || pr.state !== "open") {
+    if (pr.state !== "open") return m(PULL_REQUEST_STATE_PRESENTATION[pr.state].label);
+    if (!targetHead) {
+      if (provider === "bitbucket") return m(msg("Commit is currently unavailable."));
       return gt`This pull request changed or closed. Review the latest revision before posting.`;
     }
     if (
@@ -213,7 +225,7 @@ function DraftEditor({
   const blocked = postingBlock();
   const rows = findings.map(({ id, finding, status, body }) => {
     const { path, side, line } = finding;
-    const file = sameHead && !notes && status === "include" ? diff.files.get(path) : undefined;
+    const file = targetHead && !notes && status === "include" ? diff.files.get(path) : undefined;
     const position =
       file && resolveDiffReviewPosition(file, line, side === "left" ? "deletions" : "additions");
     return { id, finding, file, position, status, body: editing?.id === id ? editing.body : body };
@@ -235,14 +247,15 @@ function DraftEditor({
   const update = (id: string, change: typeof Change.Type) =>
     save({ ...drafts, changes: { ...drafts.changes, [id]: change } });
 
-  const canPost = !blocked && selected.length > 0 && submissions.length === selected.length;
+  const ready = !blocked && selected.length > 0 && submissions.length === selected.length;
+  const canPost = ready && (!changed || preview?.confirmedHead === targetHead);
   async function publish() {
-    if (!preview || registry.get(pending) || !canPost || drafts.posted) return;
+    if (!preview || !targetHead || registry.get(pending) || !canPost || drafts.posted) return;
     // The preview is a snapshot. Another window may have changed or posted it since then.
     const latest = readLocalStorageValue(storageKey, initial, Session);
     if (
       JSON.stringify(latest) !== JSON.stringify(saved) ||
-      JSON.stringify(preview) !== JSON.stringify(previewComments())
+      JSON.stringify(preview.comments) !== JSON.stringify(previewComments())
     ) {
       setError(gt`The drafts changed. Preview them again before posting.`);
       setPreview(null);
@@ -252,14 +265,14 @@ function DraftEditor({
     const release = registry.mount(pending);
     registry.set(pending, true);
     setEditing(null);
-    await postComments(submissions).finally(() => {
+    await postComments(submissions, targetHead).finally(() => {
       registry.set(pending, false);
       release();
       setPreview(null);
     });
   }
 
-  async function postComments(confirmed: Submission[]) {
+  async function postComments(confirmed: Submission[], expectedHeadSha: string) {
     // Bitbucket sends each comment separately. Record each reply so a partial failure
     // cannot resend confirmed comments. GitHub accepts the whole review in one request.
     const batches = provider === "bitbucket" ? confirmed.map((item) => [item]) : [confirmed];
@@ -271,7 +284,7 @@ function DraftEditor({
         environmentId,
         input: {
           ...reference,
-          expectedHeadSha: review.headSha,
+          expectedHeadSha,
           verdict: "comment",
           body: "",
           comments: batch.map((item) => item.comment),
@@ -293,12 +306,17 @@ function DraftEditor({
     }
   }
 
-  const warning = blocked && (
+  const warning = (blocked || changed) && (
     <div
       role={detail.error || diff.error ? "alert" : "status"}
       className="my-2 flex items-center gap-2 text-xs text-muted-foreground"
     >
-      {blocked}
+      {blocked ?? (
+        <span className="text-warning-foreground">
+          {gt`Reviewed commit`} <code>{reviewed.slice(0, 12)}</code> → {gt`Current`}{" "}
+          <code>{head?.slice(0, 12)}</code>
+        </span>
+      )}
       {(detail.error || diff.error) && (
         <Button
           variant="outline"
@@ -306,6 +324,15 @@ function DraftEditor({
           onClick={detail.error ? detail.refresh : diff.retry}
         >{gt`Retry`}</Button>
       )}
+      {!detail.error &&
+        !diff.error &&
+        !detail.isPending &&
+        pr &&
+        (!sameHead || pr.state !== "open") && (
+          <Button variant="ghost" size="icon-xs" aria-label={gt`Refresh`} onClick={detail.refresh}>
+            <RefreshCwIcon />
+          </Button>
+        )}
     </div>
   );
 
@@ -313,36 +340,60 @@ function DraftEditor({
     return <p role="status" className="py-3 text-sm text-muted-foreground">{gt`Posting…`}</p>;
   }
   if (preview && !drafts.posted) {
-    const missing = new Set(selected.filter((row) => !row.position).map((row) => row.id));
+    const byId = new Map(selected.map((row) => [row.id, row]));
     return (
       <section className="space-y-3 text-sm">
         <h2 className="text-base font-semibold">{gt`Post selected comments to ${{ brand }}?`}</h2>
         <div className="text-xs wrap-anywhere text-muted-foreground">
-          {host}/{repository} #{number} · <code>{review.headSha.slice(0, 12)}</code>
+          {host}/{repository} #{number}
+          {!changed && (
+            <>
+              {" "}
+              · <code>{review.headSha.slice(0, 12)}</code>
+            </>
+          )}
         </div>
-        {preview.map(({ id, path, side, line, body }) => (
-          <div key={id} className="space-y-2 border-t pt-3">
-            <code className="block text-xs wrap-anywhere text-muted-foreground">
-              {path}#{side === "left" ? "L" : "R"}
-              {line}
-            </code>
-            <p className="whitespace-pre-wrap wrap-anywhere">{body}</p>
-            {!body.trim() ? (
-              <p role="alert" className="text-xs text-warning-foreground">{gt`Add a comment…`}</p>
-            ) : body.length > 65_536 ? (
-              <p role="alert" className="text-xs text-warning-foreground">
-                {m(msg`Use ${{ max: 65_536 }} characters or fewer.`)}
-              </p>
-            ) : !blocked && missing.has(id) ? (
-              <p
-                role="alert"
-                className="text-xs text-warning-foreground"
-              >{gt`This line isn’t in the available diff. Deselect this draft to post the others.`}</p>
-            ) : null}
-          </div>
-        ))}
-        <p className="border-t pt-3 text-xs text-muted-foreground">{gt`These inline comments will appear under your name. This won’t approve the pull request or request changes.`}</p>
         {warning}
+        {preview.comments.map(({ id, path, side, line, body }) => {
+          const row = byId.get(id);
+          return (
+            <div key={id} className="space-y-2 border-t pt-3">
+              <code className="block text-xs wrap-anywhere text-muted-foreground">
+                {path}#{side === "left" ? "L" : "R"}
+                {line}
+              </code>
+              {changed && row?.file && row.position && (
+                <Snippet file={row.file} finding={row.finding} />
+              )}
+              <p className="whitespace-pre-wrap wrap-anywhere">{body}</p>
+              {!body.trim() ? (
+                <p role="alert" className="text-xs text-warning-foreground">{gt`Add a comment…`}</p>
+              ) : body.length > 65_536 ? (
+                <p role="alert" className="text-xs text-warning-foreground">
+                  {m(msg`Use ${{ max: 65_536 }} characters or fewer.`)}
+                </p>
+              ) : !blocked && !row?.position ? (
+                <p
+                  role="alert"
+                  className="text-xs text-warning-foreground"
+                >{gt`This line isn’t in the available diff. Deselect this draft to post the others.`}</p>
+              ) : null}
+            </div>
+          );
+        })}
+        <p className="border-t pt-3 text-xs text-muted-foreground">{gt`These inline comments will appear under your name. This won’t approve the pull request or request changes.`}</p>
+        {changed && ready && (
+          <label className="flex items-center gap-2">
+            <Checkbox
+              checked={preview.confirmedHead === head}
+              disabled={posting}
+              onCheckedChange={(checked) =>
+                setPreview({ ...preview, confirmedHead: checked ? head : null })
+              }
+            />
+            {gt`I checked these comments against the current commit.`}
+          </label>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button
             variant="ghost"
@@ -387,7 +438,7 @@ function DraftEditor({
             onClick={() => {
               setError(null);
               setNotes(false);
-              setPreview(previewComments());
+              setPreview({ comments: previewComments(), confirmedHead: null });
             }}
           >
             <EyeIcon />
@@ -405,7 +456,7 @@ function DraftEditor({
           <p className="text-xs text-muted-foreground">
             {gt`Reviewed commit`} <code>{review.headSha.slice(0, 12)}</code>
           </p>
-          <ReviewNotes notes={review.notes} />
+          <ReviewNotes entry={entry} notes={review.notes} />
         </div>
       ) : (
         <>

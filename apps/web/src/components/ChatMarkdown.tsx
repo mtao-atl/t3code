@@ -276,6 +276,7 @@ interface ChatMarkdownProps {
   renderInsights?: boolean;
   speechOffsets?: boolean;
   previewMarkdownFences?: boolean;
+  renderHtmlFence?: (html: string) => ReactNode;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
   text: string;
@@ -774,6 +775,7 @@ function useChatMarkdownState(
     onTaskListChange,
     isStreaming = false,
     previewMarkdownFences = false,
+    renderHtmlFence,
     skills = EMPTY_MARKDOWN_SKILLS,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1398,6 +1400,7 @@ function useChatMarkdownState(
     mathEnabled,
     isStreaming,
     previewMarkdownFences,
+    renderHtmlFence,
     linkTargetPreference,
     markdownFileLinkMetaByHref,
     onTaskListChange,
@@ -2267,6 +2270,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       isStreaming,
       onRunShellCommand,
       previewMarkdownFences,
+      renderHtmlFence,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const codeBlock = extractCodeBlock(children);
@@ -2275,6 +2279,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
 
     const language = extractFenceLanguage(codeBlock.className);
+    if (
+      renderHtmlFence &&
+      /^html$/i.test(language) &&
+      isClosedCodeFence(node, text, codeBlock.code)
+    ) {
+      return renderHtmlFence(codeBlock.code);
+    }
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node, text));
     const highlightedCode = (
       <RenderErrorBoundary

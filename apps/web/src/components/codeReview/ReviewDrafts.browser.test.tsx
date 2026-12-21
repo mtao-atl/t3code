@@ -43,7 +43,11 @@ const review: ReviewResult = {
   ],
 };
 
-function session(provider: "github" | "bitbucket") {
+function session(
+  provider: "github" | "bitbucket",
+  currentHead = headSha,
+  state: "open" | "closed" | "merged" = "open",
+) {
   const host = provider === "github" ? "github.com" : "bitbucket.org";
   const entry = {
     environmentId: EnvironmentId.make("local"),
@@ -57,7 +61,7 @@ function session(provider: "github" | "bitbucket") {
     viewerReviewRequested: true,
     state: "open",
     title: "Change a call",
-    url: `https://${host}/org/app/pull/4`,
+    url: `https://${host}/org/app/${provider === "bitbucket" ? "pull-requests" : "pull"}/4`,
     isDraft: false,
     headBranch: "feature",
     baseBranch: "main",
@@ -81,7 +85,8 @@ function session(provider: "github" | "bitbucket") {
       pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } }),
       AsyncResult.success({
         ...entry,
-        headSha,
+        state,
+        headSha: currentHead,
         viewerPermissions: { comment: true, verdicts: ["comment"] },
         capabilities: { review: { inlineComment: true, verdicts: ["comment"] } },
       }),
@@ -90,7 +95,7 @@ function session(provider: "github" | "bitbucket") {
     [
       pullRequestEnvironment.diff({
         environmentId,
-        input: { ...reference, cacheHeadSha: headSha },
+        input: { ...reference, cacheHeadSha: currentHead },
       }),
       AsyncResult.success({
         patch: [
@@ -136,28 +141,58 @@ function session(provider: "github" | "bitbucket") {
   };
 }
 
-it("renders static HTML diagrams in notes and keeps active content out of the document", async () => {
+it("renders one Markdown document around sandboxed diagrams and keeps active content out", async () => {
   using props = session("github");
   await using screen = await render(
     props.view({
       ...review,
       findings: [],
       notes: [
-        "Request flow",
+        "## Request flow",
+        "",
+        "- **Retry** the `401` response.",
+        "- Read the [policy][retry-policy].",
+        "",
         "```html",
         '<div style="display:flex"><svg viewBox="0 0 180 40" onload="alert(1)"><text x="5" y="20">Retry</text></svg></div>',
         '<script>alert(1)</script><img src="https://example.com/pixel"><iframe src="/"></iframe>',
         '<meta http-equiv="refresh" content="0; url=/"><a href="/navigate">Do not navigate</a>',
         "```",
+        "",
+        "| Attempt | Session |",
+        "| --- | --- |",
+        "| Second | Fresh |",
+        "",
+        "> A retry needs a new token.",
+        "",
         "Keep <script> as text here.",
+        "",
+        "````text",
+        "```html",
+        "<div>Example only</div>",
+        "```",
+        "````",
+        "",
+        "[retry-policy]: #policy",
       ].join("\n"),
     }),
   );
-  await expect.element(screen.getByText("Request flow")).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Request flow" })).toBeVisible();
+  expect(screen.container.querySelector("li strong")?.textContent).toBe("Retry");
+  expect(screen.container.querySelector("li code")?.textContent).toBe("401");
+  expect(screen.container.querySelector('a[href="#policy"]')?.textContent).toBe("policy");
+  await expect.element(screen.getByRole("cell", { name: "Fresh" })).toBeVisible();
+  expect(screen.container.querySelector("blockquote")?.textContent).toContain(
+    "A retry needs a new token.",
+  );
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("pre")?.textContent).toContain("<div>Example only</div>"),
+  );
   await expect.element(screen.getByText("Keep <script> as text here.")).toBeVisible();
   const frame = screen.getByTitle("Review notes");
   await expect.element(frame).toBeVisible();
   const iframe = frame.element() as HTMLIFrameElement;
+  expect(screen.container.querySelectorAll("iframe")).toHaveLength(1);
   expect(iframe.sandbox.contains("allow-scripts")).toBe(false);
   await vi.waitFor(() =>
     expect(iframe.contentDocument?.querySelector("svg text")?.textContent).toBe("Retry"),
@@ -223,6 +258,64 @@ it("keeps edits and exclusions through navigation and sends only the confirmed G
   await expect
     .element(screen.getByRole("button", { name: /Preview post/ }))
     .not.toBeInTheDocument();
+});
+
+it("posts a reviewed Bitbucket commit when the host reports its 12-character ID", async () => {
+  const short = headSha.slice(0, 12);
+  using props = session("bitbucket", short);
+  await using screen = await render(props.view());
+  await screen.getByRole("button", { name: "Preview post (2)" }).click();
+  const post = screen.getByRole("button", { name: "Post to Bitbucket" });
+  await expect.element(post).toBeEnabled();
+  await post.click();
+  expect(props.submit.mock.calls.map(([, { input }]) => input.expectedHeadSha)).toEqual([
+    short,
+    short,
+  ]);
+});
+
+it("requires checking the current Bitbucket lines before posting drafts from an older commit", async () => {
+  const latest = "b".repeat(40);
+  using props = session("bitbucket", latest);
+  await using screen = await render(props.view());
+  const preview = screen.getByRole("button", { name: "Preview post (2)" });
+  const post = screen.getByRole("button", { name: "Post to Bitbucket" });
+  const confirm = screen.getByRole("checkbox", { name: /checked these comments/ });
+  await preview.click();
+  await expect.element(post).toBeDisabled();
+  await expect.element(screen.getByText(headSha.slice(0, 12))).toBeVisible();
+  await expect.element(screen.getByText(latest.slice(0, 12))).toBeVisible();
+  expect(screen.container.textContent).toContain("after()");
+  await confirm.click();
+  await expect.element(post).toBeEnabled();
+  await screen.getByRole("button", { name: "Edit drafts" }).click();
+  await preview.click();
+  await expect.element(post).toBeDisabled();
+  await confirm.click();
+  expect(props.submit).not.toHaveBeenCalled();
+  await post.click();
+  expect(props.submit.mock.calls.map(([, { input }]) => input)).toMatchObject([
+    {
+      expectedHeadSha: latest,
+      verdict: "comment",
+      comments: [{ position: { kind: "added", newLine: 1 } }],
+    },
+    {
+      expectedHeadSha: latest,
+      verdict: "comment",
+      comments: [{ position: { kind: "deleted", oldLine: 1 } }],
+    },
+  ]);
+});
+
+it.each(["closed", "merged"] as const)("never posts drafts to a %s Bitbucket PR", async (state) => {
+  using props = session("bitbucket", headSha, state);
+  await using screen = await render(props.view());
+  await screen.getByRole("button", { name: "Preview post (2)" }).click();
+  await expect.element(screen.getByRole("button", { name: "Post to Bitbucket" })).toBeDisabled();
+  await expect.element(screen.getByText(new RegExp("^" + state + "$", "i"))).toBeVisible();
+  await expect.element(screen.getByRole("checkbox")).not.toBeInTheDocument();
+  expect(props.submit).not.toHaveBeenCalled();
 });
 
 it("does not retry confirmed or uncertain Bitbucket comments automatically after a partial failure", async () => {
