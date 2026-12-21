@@ -6,6 +6,98 @@ import * as BitbucketApi from "./BitbucketApi.ts";
 import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";
 import * as BitbucketPullRequestProvider from "./BitbucketPullRequestProvider.ts";
 
+it.effect("asks only for the signed-in reviewer's rows before limiting each page", () =>
+  Effect.gen(function* () {
+    const requests: URLSearchParams[] = [];
+    const provider = yield* BitbucketPullRequestProvider.make.pipe(
+      Effect.provide(
+        BitbucketPullRequestApi.layer.pipe(
+          Layer.provide(
+            Layer.mock(BitbucketApi.BitbucketApi)({
+              request: ({ url }) => {
+                if (url === "/user") {
+                  return Effect.succeed({
+                    body: JSON.stringify({ nickname: "bilal", uuid: "{mine}", account_id: "id" }),
+                    truncated: false,
+                  });
+                }
+                const params = new URL(url, "https://api.bitbucket.org").searchParams;
+                requests.push(params);
+                const filter = params.get("q") ?? "";
+                const values = ["{other}", "{mine}", "{mine}"].flatMap((uuid, index) => {
+                  const id = index + 1;
+                  if (filter.includes(`id != ${id}`)) return [];
+                  if (filter.includes("reviewers.uuid") && !filter.includes(uuid)) return [];
+                  return [
+                    {
+                      id,
+                      title: "Update docs",
+                      state: "OPEN",
+                      reviewers: [{ nickname: "bilal", uuid }],
+                      created_on: "2026-10-10T00:00:00Z",
+                      updated_on: "2026-10-11T00:00:00Z",
+                      source: { branch: { name: "feat" } },
+                      destination: { branch: { name: "main" } },
+                      links: {
+                        html: { href: `https://bitbucket.org/acme/web/pull-requests/${id}` },
+                      },
+                    },
+                  ];
+                });
+                return Effect.succeed({ body: JSON.stringify({ values }), truncated: false });
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+    const identity = yield* provider.getViewer({ cwd: "/w" });
+    assert.deepStrictEqual(identity, { viewer: "bilal", accountId: "{mine}" });
+    assert(typeof identity !== "string");
+    const input = {
+      cwd: "/w",
+      repository: "acme/web",
+      host: "bitbucket.org",
+      state: "open" as const,
+      involvement: "reviewing" as const,
+      viewer: identity.viewer,
+      viewerAccountId: identity.accountId,
+      limit: 1,
+      query: "docs",
+    };
+    const first = yield* provider.listChangeRequests(input);
+    assert.deepStrictEqual(
+      first.items.map((item) => item.number),
+      [2],
+    );
+    assert.isTrue(first.truncated);
+    assert.deepStrictEqual(first.items[0]?.reviewRequestLogins, ["bilal"]);
+    assert.isTrue(first.items[0]?.viewerReviewRequested);
+    const second = yield* provider.listChangeRequests({
+      ...input,
+      cursor: { updatedBefore: "2026-10-11T00:00:00.000Z", delivered: 1, seenAt: [2] },
+    });
+    assert.deepStrictEqual(
+      second.items.map((item) => item.number),
+      [3],
+    );
+    assert.isFalse(second.truncated);
+    for (const params of requests) {
+      assert.strictEqual(params.get("pagelen"), "10");
+      assert.include(params.get("q"), 'reviewers.uuid = "{mine}"');
+      assert.include(params.get("q"), 'title ~ "docs"');
+      assert.include(params.get("fields"), "next");
+      assert.include(params.get("fields"), "values.reviewers.nickname");
+      assert.notInclude(params.get("fields"), "description");
+    }
+    const all = yield* provider.listChangeRequests({ ...input, involvement: "all" });
+    assert.strictEqual(all.items[0]?.number, 1);
+    assert.isFalse(all.items[0]?.viewerReviewRequested);
+    yield* provider.listChangeRequests({ ...input, viewerAccountId: undefined, viewer: 'bot"one' });
+    assert.include(requests.at(-1)?.get("q"), 'reviewers.nickname = "bot\\"one"');
+  }),
+);
+
 it.effect("pages through rows that share an update instant by excluding those already sent", () =>
   Effect.gen(function* () {
     // Bitbucket stamps to the microsecond; 3 shares 1 and 2's millisecond but sorts after them.

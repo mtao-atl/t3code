@@ -28,7 +28,6 @@ import { sortProjectsByGroupOrder } from "@t3tools/client-runtime/state/project-
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestAction,
-  PullRequestInvolvement,
   PullRequestListCursors,
   PullRequestListInput,
   PullRequestListResult,
@@ -58,7 +57,6 @@ import {
   type PullRequestStatsBatch,
   type PullRequestStatsPolicy,
   type PullRequestStatsScope,
-  type PullRequestPartitionsSnapshot,
   type PullRequestListOverride,
   pullRequestOverrideAfterAction,
   reusePullRequestEntries,
@@ -83,12 +81,7 @@ import {
   type PullRequestFilterOption,
 } from "./PullRequestListFilters";
 import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
-import {
-  INVOLVEMENT_TABS,
-  resolveFilterOptions,
-  SORT_OPTIONS,
-  STATE_TABS,
-} from "./pullRequestListOptions";
+import { resolveFilterOptions, SORT_OPTIONS, STATE_TABS } from "./pullRequestListOptions";
 import { PullRequestsColumn } from "./PullRequestsColumn";
 import { PullRequestListGroups } from "./PullRequestListGroups";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
@@ -160,15 +153,9 @@ function getShortcutContext() {
   };
 }
 
-/**
- * One whole page from the host and no more: every provider asks for one row beyond the page as
- * its "is there more" probe, and GitHub serves a hundred per request — so asking for ninety-nine
- * costs one round trip where a hundred costs two.
- */
-const PAGE_SIZE = 99;
+const PAGE_SIZE = 25;
 const MAX_PAGE_SIZE = 500;
 const EMPTY_VIEWERS: PullRequestListResult["viewers"] = {};
-const EMPTY_PARTITIONS: PullRequestPartitionsSnapshot = { authored: [], reviewing: [] };
 const NO_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> = [];
 const EMPTY_PREVIEW_SESSIONS = {};
 const EMPTY_PREVIEW_DESKTOP_STATE = {};
@@ -477,35 +464,6 @@ export function PullRequestsPage() {
       ...(search.host ? { host: search.host } : {}),
     },
   }));
-  const partitionsWanted = search.involvement === "all" && typedQuery.length === 0;
-  const partitionTargets = (() => {
-    // The main list goes first. Besides putting the visible rows on screen sooner, it proves
-    // which repositories the host search indexes, so an empty partition does not trigger the
-    // expensive per-repository fallback.
-    if (
-      !partitionsWanted ||
-      baselineQuery.data === null ||
-      baselineQuery.data.entries.length === 0
-    ) {
-      return { authored: NO_LIST_TARGETS, reviewing: NO_LIST_TARGETS };
-    }
-    const targetsFor = (involvement: PullRequestInvolvement) =>
-      environmentQueries.map(({ environmentId, projectIds }) => ({
-        environmentId,
-        input: {
-          state: search.state,
-          involvement,
-          limit: PAGE_SIZE,
-          ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
-          ...(projectIds ? { projectIds } : {}),
-          ...(search.host ? { host: search.host } : {}),
-          ...(menuFiltered ? { filters: menuFilters } : {}),
-        } satisfies PullRequestListInput,
-      }));
-    return { authored: targetsFor("authored"), reviewing: targetsFor("reviewing") };
-  })();
-  const authoredQuery = usePullRequestHostList(partitionTargets.authored);
-  const reviewingQuery = usePullRequestHostList(partitionTargets.reviewing);
   const invalidate = useAtomCommand(pullRequestEnvironment.invalidate, { reportFailure: false });
   const [detailRefreshToken, setDetailRefreshToken] = useState(0);
   const [invalidating, setInvalidating] = useState(false);
@@ -518,7 +476,6 @@ export function PullRequestsPage() {
     /** The answer this was built from, so a re-render with the same answer leaves it alone. */
     source: MergedPullRequestList | null;
     data: MergedPullRequestList;
-    partitions?: PullRequestPartitionsSnapshot;
   } | null>(null);
   const [ordered, setOrdered] = useState<{
     key: string;
@@ -567,12 +524,6 @@ export function PullRequestsPage() {
     setSnapshotEnvironmentKey(environmentKey);
     if (loaded?.environmentKey !== environmentKey) {
       const restored = restoredPullRequestList(baselineTargets);
-      const restoredPartition = (involvement: PullRequestInvolvement) =>
-        restoredPullRequestList(
-          baselineTargets.map((target) => ({ ...target, input: { ...target.input, involvement } })),
-        )?.entries;
-      const authored = partitionsWanted ? restoredPartition("authored") : undefined;
-      const reviewing = partitionsWanted ? restoredPartition("reviewing") : undefined;
       setLoaded(
         restored === null
           ? null
@@ -582,25 +533,11 @@ export function PullRequestsPage() {
               query: "",
               source: null,
               data: restored,
-              ...(authored === undefined || reviewing === undefined
-                ? {}
-                : { partitions: { authored, reviewing } }),
             },
       );
     }
   }
   const settledList = listQuery.data !== null && !listQuery.isPending ? listQuery.data : null;
-  const answeredPartitions =
-    partitionsWanted && baselineEmpty
-      ? EMPTY_PARTITIONS
-      : partitionsWanted && authoredQuery.data !== null && reviewingQuery.data !== null
-        ? { authored: authoredQuery.data.entries, reviewing: reviewingQuery.data.entries }
-        : null;
-  const heldPartitions =
-    loaded !== null && loaded.environmentKey === environmentKey && loaded.scope === scopeKey
-      ? loaded.partitions
-      : undefined;
-  const nextPartitions = answeredPartitions ?? heldPartitions;
   const loadedEntries =
     settledList === null
       ? null
@@ -615,9 +552,7 @@ export function PullRequestsPage() {
       loaded.environmentKey !== environmentKey ||
       loaded.scope !== scopeKey ||
       loaded.query !== sentQuery ||
-      loaded.data.entries !== loadedEntries ||
-      loaded.partitions?.authored !== nextPartitions?.authored ||
-      loaded.partitions?.reviewing !== nextPartitions?.reviewing)
+      loaded.data.entries !== loadedEntries)
   ) {
     setLoaded({
       environmentKey,
@@ -625,7 +560,6 @@ export function PullRequestsPage() {
       query: sentQuery,
       source: settledList,
       data: { ...settledList, entries: loadedEntries },
-      ...(nextPartitions === undefined ? {} : { partitions: nextPartitions }),
     });
   }
   const narrowed = (() => {
@@ -751,16 +685,7 @@ export function PullRequestsPage() {
   if (sentCursors !== null && page.turn !== turnRefreshToken) setPage(collapsedPage());
 
   const refreshList = (includeRelated = false, actedEnvironmentId?: EnvironmentId) => {
-    const related = (
-      includeRelated
-        ? [
-            ...baselineTargets,
-            ...facetTargets,
-            ...partitionTargets.authored,
-            ...partitionTargets.reviewing,
-          ]
-        : []
-    ).filter(
+    const related = (includeRelated ? [...baselineTargets, ...facetTargets] : []).filter(
       ({ environmentId }) =>
         actedEnvironmentId === undefined || environmentId === actedEnvironmentId,
     );
@@ -802,44 +727,32 @@ export function PullRequestsPage() {
     overlayInput,
     typedParsed.filters.checks === undefined ? baselineQuery.data?.entries : undefined,
   );
-  const shownAuthored = usePendingListEntries(
-    overlayInput,
-    partitionsWanted ? authoredQuery.data?.entries : undefined,
-  );
-  const shownReviewing = usePendingListEntries(
-    overlayInput,
-    partitionsWanted ? reviewingQuery.data?.entries : undefined,
-  );
-  const shownHeldAuthored = usePendingListEntries(overlayInput, heldPartitions?.authored);
-  const shownHeldReviewing = usePendingListEntries(overlayInput, heldPartitions?.reviewing);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const { listedPullRequestTabStatuses, groups, entriesByStatsKey, heldPullRequestsBySurface } =
-    pullRequestGroups({
-      known: shownEntries,
-      // The baseline was read without typed qualifiers, and rows cannot be checked for `checks:`.
-      baseline:
-        typedParsed.filters.checks === undefined && baselineQuery.data !== null
-          ? shownBaseline
-          : undefined,
-      providers: baselineQuery.data?.providers ?? listData?.providers ?? [],
-      viewers,
-      involvement: search.involvement,
-      localFilters,
-      hasLocalFilters,
-      text: typedParsed.text,
-      answeredLocally: querySettled && !showingCarried,
-      baselineEmpty,
-      held:
-        heldPartitions === undefined
-          ? undefined
-          : {
-              authored: shownHeldAuthored,
-              reviewing: shownHeldReviewing,
-            },
-      authored: partitionsWanted && authoredQuery.data !== null ? shownAuthored : undefined,
-      reviewing: partitionsWanted && reviewingQuery.data !== null ? shownReviewing : undefined,
-      partitionsWanted,
-    });
+  const {
+    listedPullRequestTabStatuses,
+    groups,
+    entriesByStatsKey,
+    heldPullRequestsBySurface,
+  } = pullRequestGroups({
+    known: shownEntries,
+    // The baseline was read without typed qualifiers, and rows cannot be checked for `checks:`.
+    baseline:
+      typedParsed.filters.checks === undefined && baselineQuery.data !== null
+        ? shownBaseline
+        : undefined,
+    providers: baselineQuery.data?.providers ?? listData?.providers ?? [],
+    viewers,
+    involvement: search.involvement,
+    localFilters,
+    hasLocalFilters,
+    text: typedParsed.text,
+    answeredLocally: querySettled && !showingCarried,
+    baselineEmpty,
+    held: undefined,
+    authored: undefined,
+    reviewing: undefined,
+    partitionsWanted: false,
+  });
 
   const visibleStatsKeys = useRef({ key: filterKey, values: new Set<string>() });
   const [statsByRow, setStatsByRow] = useState<PullRequestDiffStats>(() => new Map());
@@ -1391,7 +1304,6 @@ export function PullRequestsPage() {
           filtered={
             menuFiltered ||
             search.state !== "open" ||
-            search.involvement !== "all" ||
             scopedProjectId !== undefined ||
             search.host !== undefined
           }
@@ -1505,9 +1417,6 @@ export function PullRequestsPage() {
       state={search.state}
       stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
       onState={(state) => updateListScope({ state })}
-      involvement={search.involvement}
-      involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
-      onInvolvement={(involvement) => updateListScope({ involvement })}
       filters={pullRequestMenuFilters(typedParsed.filters, menuFilters)}
       onFilters={(value) => {
         const { query, filters: next } = applyPullRequestFilterChange(
@@ -1546,11 +1455,9 @@ export function PullRequestsPage() {
     refreshing,
     onRefresh: () => void refreshFromHost(),
     searchValue: search.q ?? "",
-    involvement: search.involvement,
     state: search.state,
     host: search.host,
     hostMenuOptions,
-    onInvolvement: (involvement: PullRequestInvolvement) => updateListScope({ involvement }),
     onState: (state: PullRequestListState) => updateListScope({ state }),
     onHost: (host: string | undefined) => updateListScope({ host }),
     searchInput,

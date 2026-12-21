@@ -948,6 +948,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("stacked split side by side unified inline view")],
   },
   {
+    id: "review-agent",
+    title: msg("Review agent"),
+    to: "/settings/diffs",
+    searchTerms: [msg("code review instructions prompt definition Bitbucket GitHub")],
+  },
+  {
     id: "proactive-panels",
     title: msg("Open subagents, pull requests, and changes panels proactively"),
     to: "/settings/diffs",

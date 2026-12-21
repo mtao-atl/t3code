@@ -393,6 +393,64 @@ function batchedChangeRequest(number: number, repository: string, updatedAt: str
   return { ...changeRequest(number, updatedAt), repository };
 }
 
+it.effect("scopes review requests to each account and reads past unrelated fallback rows", () =>
+  Effect.gen(function* () {
+    const reads: Array<string> = [];
+    const service = yield* makeService({
+      projects: ["web", "docs"].map((name) =>
+        project({
+          id: name,
+          title: name,
+          workspaceRoot: `/${name}`,
+          repository: `acme/${name}`,
+          provider: "bitbucket",
+          host: "bitbucket.org",
+        }),
+      ),
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("bitbucket"), {
+          credentialScope: ({ repository }) => Effect.succeed(repository),
+          getViewer: ({ repository }) =>
+            Effect.succeed({ viewer: "bilal", accountId: `{${repository}}` }),
+          listChangeRequests: ({ repository, viewerAccountId, involvement, limit, cursor }) =>
+            Effect.sync(() => {
+              const offset = cursor?.delivered ?? 0;
+              reads.push(`${repository} ${viewerAccountId} ${involvement} ${offset}`);
+              const rows = [
+                {
+                  ...changeRequest(1, "2026-07-03T00:00:00Z"),
+                  reviewRequestLogins: ["bilal"],
+                  viewerReviewRequested: false,
+                },
+                { ...changeRequest(2, "2026-07-02T00:00:00Z"), reviewRequestLogins: ["Bilal"] },
+              ];
+              return {
+                items: rows.slice(offset, offset + limit),
+                truncated: offset + limit < rows.length,
+                continues: true,
+              };
+            }),
+        }),
+      ],
+    });
+
+    const result = yield* service.list({ state: "open", involvement: "reviewing", limit: 1 });
+    assert.deepStrictEqual(reads.toSorted(), [
+      "acme/docs {acme/docs} reviewing 0",
+      "acme/docs {acme/docs} reviewing 1",
+      "acme/web {acme/web} reviewing 0",
+      "acme/web {acme/web} reviewing 1",
+    ]);
+    assert.deepStrictEqual(
+      result.entries.map((entry) => entry.number),
+      [2, 2],
+    );
+    assert.deepStrictEqual(result.viewers, { "bitbucket.org": "bilal" });
+    const all = yield* service.list({ state: "open", involvement: "all" });
+    assert.lengthOf(all.entries, 4);
+  }),
+);
+
 it.effect("reads each repository as the account its scope names", () =>
   Effect.gen(function* () {
     const viewerAsked: Array<string | undefined> = [];

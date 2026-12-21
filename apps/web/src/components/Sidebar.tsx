@@ -256,9 +256,9 @@ import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
+import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-import { Kbd } from "./ui/kbd";
 import { SidebarContent, SidebarGroup, SidebarMenuButton, useSidebarMobile } from "./ui/sidebar";
 import {
   joinableGroups,
@@ -3661,6 +3661,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
 
   const missionControlActive = routeUtilityPathname === "/mission-control";
+  const codeReviewActive = routeUtilityPathname === "/code-review";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
   useEffect(() => {
     if (missionControlActive) return;
@@ -3783,7 +3784,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     shortcutLabelForCommand(keybindings, "chat.new") ??
     (canReuseCurrentProject ? shortcutLabelForCommand(keybindings, "chat.newLocal") : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
-  const missionControlShortcut = shortcutLabelForCommand(keybindings, "missionControl.open");
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
@@ -3889,11 +3889,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             >
               <LayoutGridIcon />
               <span className="truncate">{gt`Control Plane`}</span>
-              {missionControlShortcut && !isMobile ? (
-                <span className="ml-auto hidden @min-[14rem]:flex">
-                  <Kbd aria-hidden>{missionControlShortcut}</Kbd>
-                </span>
-              ) : null}
+            </SidebarMenuButton>
+            <SidebarMenuButton
+              data-link-hint-target
+              isActive={codeReviewActive}
+              aria-current={codeReviewActive ? "page" : undefined}
+              onClick={() => {
+                if (isMobile) setOpenMobile(false);
+                void router.navigate({ to: "/code-review" });
+              }}
+            >
+              <PullRequestGlyph.pullRequest />
+              <span className="truncate">{gt`Code Review`}</span>
             </SidebarMenuButton>
           </SidebarGroup>
         }

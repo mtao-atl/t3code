@@ -4,7 +4,6 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestActor,
   PullRequestFilterOptionsInput,
-  PullRequestInvolvement,
   PullRequestLabel,
   PullRequestListFilters,
   PullRequestListState,
@@ -563,9 +562,6 @@ export function PullRequestFiltersMenu({
   state,
   stateOptions,
   onState,
-  involvement,
-  involvementOptions,
-  onInvolvement,
   filters,
   onFilters,
   authorOptions = [],
@@ -587,9 +583,6 @@ export function PullRequestFiltersMenu({
   state: PullRequestListState;
   stateOptions: ReadonlyArray<PullRequestFilterOption<PullRequestListState>>;
   onState: (state: PullRequestListState) => void;
-  involvement: PullRequestInvolvement;
-  involvementOptions: ReadonlyArray<PullRequestFilterOption<PullRequestInvolvement>>;
-  onInvolvement: (involvement: PullRequestInvolvement) => void;
   filters: PullRequestListFilters;
   onFilters: (filters: PullRequestListFilters) => void;
   authorOptions?: ReadonlyArray<PullRequestAuthorFacet>;
@@ -613,7 +606,6 @@ export function PullRequestFiltersMenu({
   const showsServerFilter = serverOptions.length > 2;
   const filterCount = [
     state !== "open",
-    involvement !== "all",
     host,
     showsServerFilter && server,
     projectId,
@@ -674,12 +666,6 @@ export function PullRequestFiltersMenu({
           value={state}
           options={stateOptions}
           onChange={onState}
-        />
-        <PullRequestFilterRadioSubmenu
-          label={gt`Involvement`}
-          value={involvement}
-          options={involvementOptions}
-          onChange={onInvolvement}
         />
         <MenuSeparator />
         <PullRequestAuthorFilter

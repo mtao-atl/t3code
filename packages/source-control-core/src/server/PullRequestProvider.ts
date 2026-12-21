@@ -110,6 +110,8 @@ export interface ProviderChangeRequest {
   readonly mergedAt?: string | null;
   readonly updatedAt: string;
   readonly reviewRequestLogins: ReadonlyArray<string>;
+  /** Prefer an account match when this host's displayed logins are not unique. */
+  readonly viewerReviewRequested?: boolean;
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly reviewDecision?: PullRequestReviewDecision | null | undefined;
   readonly checksState?: PullRequestChecksState | null | undefined;
@@ -383,6 +385,9 @@ export interface ProviderArtifacts {
   readonly hasNextPage: boolean;
 }
 
+/** Hosts with non-unique logins also supply the stable identity used by their list filters. */
+export type ProviderViewer = string | { readonly viewer: string; readonly accountId: string };
+
 export interface PullRequestProviderApi {
   readonly withVerifiedCredential?: <A, E, R>(
     /** `repository` lets a host pick the credential that can reach it. */
@@ -448,13 +453,14 @@ export interface PullRequestProviderApi {
     readonly cwd: string;
     readonly host?: string;
     readonly repository?: string;
-  }) => Effect.Effect<string, PullRequestProviderError>;
+  }) => Effect.Effect<ProviderViewer, PullRequestProviderError>;
 
   readonly listChangeRequests: (
     input: ProviderRepositoryRef & {
       readonly state: PullRequestListState;
       readonly involvement: PullRequestInvolvement;
       readonly viewer: string;
+      readonly viewerAccountId?: string | undefined;
       readonly limit: number;
       /** Hosts may ignore unsupported search; the caller filters returned rows. */
       readonly query?: string | undefined;

@@ -53,6 +53,7 @@ import {
   type ProviderCheckReference,
   type ProviderCheckRerun,
   type ProviderListCursor,
+  type ProviderViewer,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 export class BitbucketPullRequestReadError extends Schema.TaggedError<BitbucketPullRequestReadError>()(
@@ -128,6 +129,27 @@ function isRepositoryPermissionUnavailableError(error: BitbucketPullRequestApiEr
 
 /** Requests above this size return an empty page without an error. */
 const MAX_PAGE_SIZE = 50;
+// Listings omit reviewers by default. Keep pagination and the row fields, without PR bodies.
+const LIST_FIELDS = [
+  "next",
+  "values.id",
+  "values.title",
+  "values.state",
+  "values.draft",
+  "values.created_on",
+  "values.updated_on",
+  "values.links.html.href",
+  "values.author.nickname",
+  "values.author.display_name",
+  "values.author.links.avatar.href",
+  "values.reviewers.nickname",
+  "values.reviewers.display_name",
+  "values.reviewers.uuid",
+  "values.source.branch.name",
+  "values.source.commit.hash",
+  "values.source.repository.full_name",
+  "values.destination.branch.name",
+].join(",");
 const MAX_LIST_PAGES = 10;
 const CONVERSATION_PAGE_SIZE = 50;
 const CONVERSATION_PAGES = 10;
@@ -167,7 +189,7 @@ export interface BitbucketPullRequestBatch {
 export class BitbucketPullRequestApi extends Context.Service<
   BitbucketPullRequestApi,
   {
-    readonly getViewer: () => Effect.Effect<string, BitbucketPullRequestApiError>;
+    readonly getViewer: () => Effect.Effect<ProviderViewer, BitbucketPullRequestApiError>;
 
     readonly listPullRequests: (input: {
       readonly repository: string;
@@ -177,6 +199,7 @@ export class BitbucketPullRequestApi extends Context.Service<
       readonly cursor?: ProviderListCursor | undefined;
       /** Matched against the login a row shows, which is the nickname or else the display name. */
       readonly author?: string | undefined;
+      readonly reviewer?: ProviderViewer | undefined;
       readonly draft?: boolean | undefined;
     }) => Effect.Effect<BitbucketPullRequestBatch, BitbucketPullRequestApiError>;
 
@@ -361,6 +384,13 @@ function searchFilter(query: string): string {
 function authorFilter(login: string): string {
   const literal = filterLiteral(login);
   return `(author.nickname = "${literal}" OR author.display_name = "${literal}")`;
+}
+
+function reviewerFilter(reviewer: ProviderViewer): string {
+  if (typeof reviewer !== "string")
+    return `reviewers.uuid = "${filterLiteral(reviewer.accountId)}"`;
+  const literal = filterLiteral(reviewer);
+  return `(reviewers.nickname = "${literal}" OR reviewers.display_name = "${literal}")`;
 }
 
 /**
@@ -626,9 +656,9 @@ export const make = Effect.gen(function* () {
   const membersUrl = (workspace: string) =>
     `/workspaces/${encodeURIComponent(workspace)}/members?pagelen=${MAX_PAGE_SIZE}`;
 
-  const readViewer = (decode: typeof decodeViewerJson) =>
+  const readViewer = <A>(decode: (raw: string) => Result.Result<A | null, unknown>) =>
     Effect.suspend(() => bitbucket.request({ method: "GET", url: "/user" })).pipe(
-      Effect.flatMap((response): Effect.Effect<string, BitbucketPullRequestApiError> => {
+      Effect.flatMap((response): Effect.Effect<A, BitbucketPullRequestApiError> => {
         const decoded = decode(response.body);
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
@@ -803,19 +833,20 @@ export const make = Effect.gen(function* () {
     listPullRequests: Effect.fn("BitbucketPullRequestApi.listPullRequests")(function (input) {
       return withRepository(input.repository, (path) => {
         const search = input.query?.trim() ?? "";
+        const pageSize = Math.max(10, Math.min(input.limit, MAX_PAGE_SIZE));
         // Exclude already-sent IDs in the boundary millisecond before applying the page limit.
         const predicates = [
           ...(search.length === 0 ? [] : [searchFilter(search)]),
           ...(input.author === undefined ? [] : [authorFilter(input.author)]),
+          ...(input.reviewer === undefined ? [] : [reviewerFilter(input.reviewer)]),
           ...(input.draft === undefined ? [] : [`draft = ${input.draft}`]),
           ...(input.cursor === undefined ? [] : [updatedBeforeFilter(input.cursor.updatedBefore)]),
           ...(input.cursor?.seenAt ?? []).map((number) => `id != ${number}`),
         ];
         return listPage({
-          // Listings omit reviewers needed by `viewerReviewRequested`.
           url: `${path}/pullrequests?${stateParams(input.state)
             .map((state) => `state=${state}`)
-            .join("&")}&pagelen=${MAX_PAGE_SIZE}&sort=-updated_on&fields=%2Bvalues.reviewers${
+            .join("&")}&pagelen=${pageSize}&sort=-updated_on&fields=${LIST_FIELDS}${
             predicates.length === 0 ? "" : `&q=${encodeURIComponent(predicates.join(" AND "))}`
           }`,
           limit: input.limit,

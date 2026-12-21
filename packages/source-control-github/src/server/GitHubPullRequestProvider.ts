@@ -339,6 +339,9 @@ export const make = Effect.gen(function* () {
     input: Parameters<NonNullable<PullRequestProviderApi["listChangeRequestsAcross"]>>[0],
     batch: GitHubPullRequestApi.GitHubPullRequestSearchBatch,
   ) {
+    // Most repositories have no requests for this reviewer. Probing each for unrelated PRs
+    // would turn a single successful review search back into a repository-by-repository walk.
+    if (input.involvement === "reviewing") return [];
     // A repository a page has rows for is covered without asking.
     yield* Effect.forEach(
       batch.items,

@@ -68,6 +68,8 @@ A turn's diff shows only that turn's own edits, commits, and conflict fixes—ex
 
 - **Create**: Commit, push, and open PRs from a thread's [Git actions](#show-git-actions). Configure AI-generated commit/PR writing style in **Settings → Source control & issues → Commits & pull requests** (**Repository conventions** or **Custom instructions**).
 - **Review**: Open **Pull requests** to inspect diffs, comments, checks, commits, and request reviewers. Draft line comments stay local until submitted. If new commits are pushed while you review, click **Load new commits** before merging or submitting.
+- On web and desktop, **Pull requests** lists requests for your review in connected projects. You can still open other PRs by link. For an agent review, open **Code Review**, choose Bitbucket or GitHub, and select **Run review**. Bitbucket reviews use the `review` skill. Customize future reviews on this device under **Edit review agent** or **Settings → Diffs & pull requests → Review agent**.
+- Edit or deselect draft comments, then select **Preview post**. Confirm to publish the selected comments on the original PR without approving it or requesting changes. If the PR changed, review the latest revision first.
 - **Saved views**: Save and update filter/sort setups under **Views → Save current view** (stored per device).
 - **Mark files viewed**: Check off files in the **Code** tab to collapse them (reopens as **Changed** on new pushes). Syncs natively with GitHub; stored on your T3 Code server for other hosts.
 - **Mobile**: Open **Pull requests** across environments (cached lists, details, guides, and diffs stay readable offline). Tap **Work on PR** to start a worktree thread on the PR's branch.

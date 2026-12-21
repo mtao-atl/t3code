@@ -22,6 +22,7 @@ import type {
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
+import type { ProviderViewer } from "@t3tools/source-control-core/server/PullRequestProvider";
 
 /** Unknown enum values must not fail the whole payload. */
 const RawUserSchema = Schema.Struct({
@@ -371,11 +372,12 @@ export function decodePullRequestJson(
     : Result.fail(decoded.failure);
 }
 
-export function decodeViewerJson(raw: string): Result.Result<string | null, DecodeFailure> {
+export function decodeViewerJson(raw: string): Result.Result<ProviderViewer | null, DecodeFailure> {
   const decoded = decodeViewer(raw);
-  return Result.isSuccess(decoded)
-    ? Result.succeed(trimmed(decoded.success.nickname) ?? trimmed(decoded.success.display_name))
-    : Result.fail(decoded.failure);
+  if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+  const viewer = trimmed(decoded.success.nickname) ?? trimmed(decoded.success.display_name);
+  const accountId = trimmed(decoded.success.uuid);
+  return Result.succeed(viewer && accountId ? { viewer, accountId } : viewer);
 }
 
 /** Nicknames are not unique, so anything keyed by account uses this. */

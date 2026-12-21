@@ -1641,6 +1641,7 @@ const make = Effect.gen(function* () {
     readonly scope: string;
     readonly kind: SourceControlProviderKind;
     readonly viewer: string | null;
+    readonly accountId?: string;
     readonly error: PullRequestProviderError | null;
   };
   // Every grouping of repositories goes through this key: a group is read with one credential, so
@@ -1672,12 +1673,12 @@ const make = Effect.gen(function* () {
               api.getViewer({ cwd, host, ...(repository === null ? {} : { repository }) }),
             ),
           ).pipe(
-            Effect.map((viewer) => ({
+            Effect.map((viewer): ResolvedViewer => ({
               host,
               scope,
               kind,
-              viewer: viewer as string | null,
-              error: null as PullRequestProviderError | null,
+              ...(typeof viewer === "string" ? { viewer } : viewer),
+              error: null,
             })),
             Effect.tap((result) =>
               Effect.map(Clock.currentTimeMillis, (at) =>
@@ -1827,8 +1828,9 @@ const make = Effect.gen(function* () {
         : { checksState: input.item.checksState }),
       ...(input.item.visibility === undefined ? {} : { visibility: input.item.visibility }),
       viewerReviewRequested:
-        input.item.author?.login.toLowerCase() !== viewer &&
-        input.item.reviewRequestLogins.some((login) => login.toLowerCase() === viewer),
+        input.item.viewerReviewRequested ??
+        (input.item.author?.login.toLowerCase() !== viewer &&
+          input.item.reviewRequestLogins.some((login) => login.toLowerCase() === viewer)),
       labels: input.item.labels,
       ...(input.item.reviewDecision === undefined || input.item.reviewDecision === null
         ? {}
@@ -1874,10 +1876,24 @@ const make = Effect.gen(function* () {
     const cursorOf = (project: SupportedProject): ListCursor | undefined =>
       continuation?.get(project.cursorKey);
 
+    // A host may supply an unfiltered fallback. Advance its cursor over all rows, but only
+    // count matching requests when deciding whether another page is needed.
+    const entriesFor = (
+      items: ReadonlyArray<ProviderChangeRequest>,
+      project: SupportedProject,
+      viewer: string,
+      observedAt: number,
+    ) =>
+      items
+        .filter((item) => matchesRowFilters(item, input.filters, viewer))
+        .map((item) => toEntry({ project, item, viewer, observedAt }))
+        .filter((entry) => involvement !== "reviewing" || entry.viewerReviewRequested);
+
     const readSlice = (
       project: SupportedProject,
       cursor: ListCursor | undefined,
       viewer: string,
+      viewerAccountId: string | undefined,
     ): Effect.Effect<RepositoryBatch> => {
       {
         const key = project.cursorKey;
@@ -1889,6 +1905,7 @@ const make = Effect.gen(function* () {
             state: input.state,
             involvement,
             viewer,
+            viewerAccountId,
             limit,
             query: input.query,
             filters: input.filters,
@@ -1921,9 +1938,7 @@ const make = Effect.gen(function* () {
                     );
               return {
                 key,
-                entries: items
-                  .filter((item) => matchesRowFilters(item, input.filters, viewer))
-                  .map((item) => toEntry({ project, item, viewer, observedAt })),
+                entries: entriesFor(items, project, viewer, observedAt),
                 errors: [],
                 truncated: page.truncated,
                 thinned: page.thinned,
@@ -1967,11 +1982,12 @@ const make = Effect.gen(function* () {
     const readRepository = (
       project: SupportedProject,
       viewer: string,
+      viewerAccountId: string | undefined,
     ): Effect.Effect<RepositoryBatch> => {
       const fill = (batch: RepositoryBatch, reads: number): Effect.Effect<RepositoryBatch> => {
         const cursor = batch.nextCursor === null ? null : parseListCursor(batch.nextCursor);
         if (
-          (input.filters === undefined && batch.thinned !== true) ||
+          (input.filters === undefined && batch.thinned !== true && involvement !== "reviewing") ||
           cursor === null ||
           batch.errors.length > 0 ||
           batch.entries.length >= limit ||
@@ -1979,7 +1995,7 @@ const make = Effect.gen(function* () {
         ) {
           return Effect.succeed(batch);
         }
-        return readSlice(project, cursor, viewer).pipe(
+        return readSlice(project, cursor, viewer, viewerAccountId).pipe(
           Effect.flatMap((next) =>
             // A slice that failed keeps the cursor before it, so the reader can try again.
             next.errors.length > 0
@@ -1988,7 +2004,7 @@ const make = Effect.gen(function* () {
           ),
         );
       };
-      return readSlice(project, cursorOf(project), viewer).pipe(
+      return readSlice(project, cursorOf(project), viewer, viewerAccountId).pipe(
         Effect.flatMap((batch) => fill(batch, 1)),
       );
     };
@@ -1996,11 +2012,12 @@ const make = Effect.gen(function* () {
     const readTogether = (
       chunk: ReadonlyArray<SupportedProject>,
       viewer: string,
+      viewerAccountId: string | undefined,
     ): Effect.Effect<ReadonlyArray<RepositoryBatch>> => {
       const first = chunk[0]!;
       const readAcross = first.api.listChangeRequestsAcross;
       const separately = () =>
-        Effect.forEach(chunk, (project) => readRepository(project, viewer), {
+        Effect.forEach(chunk, (project) => readRepository(project, viewer, viewerAccountId), {
           concurrency: REPOSITORY_CONCURRENCY,
         });
       if (readAcross === undefined) return separately();
@@ -2056,7 +2073,7 @@ const make = Effect.gen(function* () {
               const key = project.repository.trim().toLowerCase();
               const fetched = rows.get(key) ?? [];
               if (fetched.length === 0 && unresolved.has(key))
-                return readRepository(project, viewer);
+                return readRepository(project, viewer, viewerAccountId);
               const cursorHere = cursorOf(project);
               const items =
                 cursorHere === undefined
@@ -2068,9 +2085,7 @@ const make = Effect.gen(function* () {
                     );
               return Effect.succeed({
                 key: project.cursorKey,
-                entries: items
-                  .filter((item) => matchesRowFilters(item, input.filters, viewer))
-                  .map((item) => toEntry({ project, item, viewer, observedAt })),
+                entries: entriesFor(items, project, viewer, observedAt),
                 errors: [],
                 truncated: page.truncated,
                 nextCursor:
@@ -2109,8 +2124,8 @@ const make = Effect.gen(function* () {
       accounts
         .get(accountOf(chunk[0]!))!
         .pipe(
-          Effect.flatMap(({ viewer }) =>
-            viewer === null ? Effect.succeed([]) : readTogether(chunk, viewer),
+          Effect.flatMap(({ viewer, accountId }) =>
+            viewer === null ? Effect.succeed([]) : readTogether(chunk, viewer, accountId),
           ),
         ),
     );

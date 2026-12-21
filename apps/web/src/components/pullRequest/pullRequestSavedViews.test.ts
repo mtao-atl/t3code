@@ -36,7 +36,10 @@ describe("saved PR views", () => {
       ...current,
       ...pullRequestSavedViewPatch({ involvement: "all", state: "merged" }),
     };
-    expect(pullRequestListPreferences(restored)).toEqual({ involvement: "all", state: "merged" });
+    expect(pullRequestListPreferences(restored)).toEqual({
+      involvement: "reviewing",
+      state: "merged",
+    });
     expect(restored).toMatchObject({
       repository: "org/repo",
       number: 42,

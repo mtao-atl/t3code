@@ -134,6 +134,7 @@ import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/loc
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
+import { ReviewAgentSettings } from "../codeReview/ReviewAgentSettings";
 import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
 import { StorageCleanupSections } from "./StorageSettings";
 import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
@@ -2013,6 +2014,11 @@ export function DiffsSettingsPanel() {
           }
         />
         <PullRequestLinksOpenInAppSetting />
+        <SettingsRow
+          {...setting("review-agent")}
+          description={gt`Customize what the agent checks when you run Code Review.`}
+          control={<ReviewAgentSettings />}
+        />
       </SettingsSection>
     </SettingsPageContainer>
   );

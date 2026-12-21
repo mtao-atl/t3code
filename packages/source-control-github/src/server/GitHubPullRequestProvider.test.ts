@@ -838,6 +838,25 @@ describe("listChangeRequestsAcross", () => {
       Effect.map((provider) => provider.listChangeRequestsAcross!),
     );
 
+  it.effect("keeps review searches batched even when some repositories have no requests", () =>
+    Effect.gen(function* () {
+      const checks: Array<string> = [];
+      const read = yield* providerAnswering({
+        pages: [
+          { items: [searched("acme/web")], truncated: true },
+          { items: [], truncated: false },
+        ],
+        checks,
+      });
+      const request = { ...across, involvement: "reviewing" as const };
+      const first = yield* read(request);
+      expect(first.unresolved).toEqual([]);
+      expect(first.items[0]?.reviewRequestLogins).toEqual(["viewer"]);
+      expect((yield* read(request)).unresolved).toEqual([]);
+      expect(checks).toEqual([]);
+    }),
+  );
+
   it.effect("believes silence about a repository search covers, and checks it once", () =>
     Effect.gen(function* () {
       const checks: Array<string> = [];

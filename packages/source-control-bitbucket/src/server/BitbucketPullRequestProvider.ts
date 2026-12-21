@@ -112,7 +112,10 @@ function bitbucketProviderFailure(
   return { reason: "failed" };
 }
 
-function toChangeRequest(pullRequest: BitbucketPullRequest): ProviderChangeRequest {
+function toChangeRequest(
+  pullRequest: BitbucketPullRequest,
+  viewerAccountId?: string,
+): ProviderChangeRequest {
   return {
     number: pullRequest.number,
     title: pullRequest.title,
@@ -132,6 +135,9 @@ function toChangeRequest(pullRequest: BitbucketPullRequest): ProviderChangeReque
     createdAt: pullRequest.createdAt,
     updatedAt: pullRequest.updatedAt,
     reviewRequestLogins: pullRequest.reviewRequestLogins,
+    ...(viewerAccountId === undefined || pullRequest.reviewerIds.length === 0
+      ? {}
+      : { viewerReviewRequested: pullRequest.reviewerIds.includes(viewerAccountId) }),
     labels: [],
   };
 }
@@ -245,6 +251,12 @@ export const make = Effect.gen(function* () {
           limit: input.limit,
           query: input.query,
           cursor: input.cursor,
+          reviewer:
+            input.involvement !== "reviewing"
+              ? undefined
+              : input.viewerAccountId === undefined
+                ? input.viewer
+                : { viewer: input.viewer, accountId: input.viewerAccountId },
           author:
             input.filters?.author === undefined
               ? undefined
@@ -254,7 +266,7 @@ export const make = Effect.gen(function* () {
         .pipe(
           Effect.mapError(fail("listChangeRequests")),
           Effect.map((batch) => ({
-            items: batch.items.map(toChangeRequest),
+            items: batch.items.map((item) => toChangeRequest(item, input.viewerAccountId)),
             truncated: batch.truncated,
             continues: true,
           })),

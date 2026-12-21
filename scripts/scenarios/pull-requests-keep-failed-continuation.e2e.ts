@@ -22,7 +22,7 @@ test(
         });
         const date = "2026-10-01T00:00:00.000Z";
         const provider = "github" as PullRequestListResult["providers"][number]["kind"];
-        const list = (remote: boolean, page: number, partition: boolean): PullRequestListResult => {
+        const list = (remote: boolean, page: number, reviewing: boolean): PullRequestListResult => {
           const repository = remote ? "example/remote-demo" : "example/demo";
           const projectTitle = remote ? "remote-demo" : "demo";
           const projectId = projectTitle as ProjectId;
@@ -32,9 +32,9 @@ test(
             : ["Local pull request", "Older local pull request", "Oldest local pull request"][
                 page
               ]!;
-          const hasMore = !partition && page < (remote ? 1 : 2);
+          const hasMore = reviewing && page < (remote ? 1 : 2);
           return {
-            entries: partition
+            entries: !reviewing
               ? []
               : [
                   {
@@ -56,7 +56,7 @@ test(
                     deletions: 0,
                     createdAt: date,
                     updatedAt: date,
-                    viewerReviewRequested: false,
+                    viewerReviewRequested: true,
                     labels: [],
                   },
                 ],
@@ -105,12 +105,7 @@ test(
                 }
               : {
                   _tag: "Success",
-                  value: list(
-                    remote,
-                    page,
-                    request.payload.involvement !== undefined &&
-                      request.payload.involvement !== "all",
-                  ),
+                  value: list(remote, page, request.payload.involvement === "reviewing"),
                 };
           queueMicrotask(() =>
             this.dispatchEvent(

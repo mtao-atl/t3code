@@ -1,4 +1,4 @@
-import type { PullRequestInvolvement, PullRequestListState } from "@t3tools/contracts/pullRequest";
+import type { PullRequestListState } from "@t3tools/contracts/pullRequest";
 import { T, useGT, useMessages } from "gt-react";
 import { Plug2Icon, SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -18,7 +18,7 @@ import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
 import type { PullRequestFilterOption } from "./PullRequestListFilters";
 import { isPullRequestSearchShortcut } from "./pullRequestList.logic";
-import { INVOLVEMENT_TABS, resolveFilterOptions, STATE_TABS } from "./pullRequestListOptions";
+import { resolveFilterOptions, STATE_TABS } from "./pullRequestListOptions";
 
 function ExpandableSearch({
   searchInput,
@@ -82,11 +82,9 @@ export function PullRequestsColumn({
   refreshing,
   onRefresh,
   searchValue,
-  involvement,
   state,
   host,
   hostMenuOptions,
-  onInvolvement,
   onState,
   onHost,
   searchInput,
@@ -103,11 +101,9 @@ export function PullRequestsColumn({
   refreshing: boolean;
   onRefresh: () => void;
   searchValue: string;
-  involvement: PullRequestInvolvement;
   state: PullRequestListState;
   host: string | undefined;
   hostMenuOptions: ReadonlyArray<PullRequestFilterOption<string>>;
-  onInvolvement: (involvement: PullRequestInvolvement) => void;
   onState: (state: PullRequestListState) => void;
   onHost: (host: string | undefined) => void;
   searchInput: ReactNode;
@@ -204,12 +200,7 @@ export function PullRequestsColumn({
                 onChange={onState}
                 className="shrink-0"
               />
-              <PullRequestCompactFilterMenu
-                label={gt`Filter by involvement`}
-                value={involvement}
-                options={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
-                onChange={onInvolvement}
-              />
+              <span className="truncate text-xs text-muted-foreground">{gt`My review requests`}</span>
               {hostMenuOptions.length > 2 ? (
                 <PullRequestCompactFilterMenu
                   label={gt`Filter by host`}
@@ -226,6 +217,10 @@ export function PullRequestsColumn({
               <h1 className="truncate">
                 <T>Pull requests</T>
               </h1>
+            </WorkspaceBreadcrumbItem>
+            <WorkspaceBreadcrumbSeparator />
+            <WorkspaceBreadcrumbItem>
+              <span className="truncate text-muted-foreground">{gt`My review requests`}</span>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
         )}

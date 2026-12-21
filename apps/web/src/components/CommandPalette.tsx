@@ -2143,6 +2143,17 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
+    value: "action:code-review",
+    searchTerms: ["code review", "pull requests", "review requests", "bitbucket", "github"],
+    title: gt`Open Code Review`,
+    icon: <PullRequestGlyph.pullRequest className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/code-review" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
     value: "action:usage",
     searchTerms: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
     title: gt`Open usage`,
