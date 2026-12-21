@@ -136,6 +136,47 @@ function session(provider: "github" | "bitbucket") {
   };
 }
 
+it("renders static HTML diagrams in notes and keeps active content out of the document", async () => {
+  using props = session("github");
+  await using screen = await render(
+    props.view({
+      ...review,
+      findings: [],
+      notes: [
+        "Request flow",
+        "```html",
+        '<div style="display:flex"><svg viewBox="0 0 180 40" onload="alert(1)"><text x="5" y="20">Retry</text></svg></div>',
+        '<script>alert(1)</script><img src="https://example.com/pixel"><iframe src="/"></iframe>',
+        '<meta http-equiv="refresh" content="0; url=/"><a href="/navigate">Do not navigate</a>',
+        "```",
+        "Keep <script> as text here.",
+      ].join("\n"),
+    }),
+  );
+  await expect.element(screen.getByText("Request flow")).toBeVisible();
+  await expect.element(screen.getByText("Keep <script> as text here.")).toBeVisible();
+  const frame = screen.getByTitle("Review notes");
+  await expect.element(frame).toBeVisible();
+  const iframe = frame.element() as HTMLIFrameElement;
+  expect(iframe.sandbox.contains("allow-scripts")).toBe(false);
+  await vi.waitFor(() =>
+    expect(iframe.contentDocument?.querySelector("svg text")?.textContent).toBe("Retry"),
+  );
+  const doc = iframe.contentDocument!;
+  expect(doc.querySelector("svg")?.getAttribute("viewBox")).toBe("0 0 180 40");
+  expect(doc.querySelector("div")?.style.display).toBe("flex");
+  expect(
+    doc.querySelector('script, [onload], img, iframe, [href], meta[http-equiv="refresh"]'),
+  ).toBeNull();
+  expect(
+    doc.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute("content"),
+  ).toContain("default-src 'none'");
+  await expect
+    .element(screen.getByRole("button", { name: /Preview post/ }))
+    .not.toBeInTheDocument();
+  expect(props.submit).not.toHaveBeenCalled();
+});
+
 it("keeps edits and exclusions through navigation and sends only the confirmed GitHub comments", async () => {
   using props = session("github");
   await using screen = await render(props.view());
@@ -144,6 +185,13 @@ it("keeps edits and exclusions through navigation and sends only the confirmed G
   await screen.getByRole("checkbox", { name: "Include Old call" }).click();
   await button("Edit draft").click();
   await screen.getByRole("textbox", { name: "Draft comment" }).fill("Handle null here.");
+  await button("Review notes").click();
+  await button("Preview post (1)").click();
+  await expect.element(screen.getByText("Handle null here.")).toBeVisible();
+  await button("Edit drafts").click();
+  await expect
+    .element(screen.getByRole("textbox", { name: "Draft comment" }))
+    .toHaveValue("Handle null here.");
   await button("Save draft").click();
   await screen.rerender(null);
   await screen.rerender(props.view());
@@ -215,19 +263,39 @@ it("does not retry confirmed or uncertain Bitbucket comments automatically after
   expect(isReviewPosted(props.entry, props.threadId)).toBe(true);
 });
 
-it("blocks stale revisions, invalid diff locations and changed accounts", async () => {
+it("previews the entire selection from notes but blocks unsafe posts", async () => {
   using props = session("github");
   await using screen = await render(props.view({ ...review, headSha: "b".repeat(40) }));
   const preview = screen.getByRole("button", { name: /Preview post/ });
-  await expect.element(preview).toBeDisabled();
+  const post = screen.getByRole("button", { name: "Post to GitHub" });
+  const edit = screen.getByRole("button", { name: "Edit drafts" });
+  await screen.getByRole("button", { name: "Review notes" }).click();
+  await expect.element(preview).toBeEnabled();
+  await preview.click();
+  await expect.element(screen.getByText("Check the caller.")).toBeVisible();
   await expect.element(screen.getByText(/changed or closed/)).toBeVisible();
+  await expect.element(post).toBeDisabled();
+  await edit.click();
+  await expect.element(screen.getByRole("checkbox", { name: "Include Old call" })).toBeVisible();
   await screen.rerender(
-    props.view({ ...review, findings: [{ ...review.findings[0]!, line: 500 }] }),
+    props.view({
+      ...review,
+      findings: [{ ...review.findings[0]!, line: 500 }, review.findings[1]!],
+    }),
   );
-  await expect.element(preview).toBeDisabled();
+  await preview.click();
+  await expect.element(screen.getByText("main.ts#R500")).toBeVisible();
+  await expect.element(screen.getByText("main.ts#L1")).toBeVisible();
   await expect.element(screen.getByText(/available diff/)).toBeVisible();
+  await expect.element(post).toBeDisabled();
+  await edit.click();
+  await screen.getByRole("checkbox", { name: "Include New call" }).click();
+  await preview.click();
+  await expect.element(post).toBeEnabled();
+  await edit.click();
   await screen.rerender(props.view(review, "someone-else"));
-  await expect.element(preview).toBeDisabled();
+  await preview.click();
+  await expect.element(post).toBeDisabled();
   await expect.element(screen.getByText(/can’t post/)).toBeVisible();
   expect(props.submit).not.toHaveBeenCalled();
 });

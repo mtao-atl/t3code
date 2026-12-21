@@ -65,6 +65,7 @@ const Handles = Schema.Record(
   Schema.Struct({
     ...Handle.fields,
     entry: Schema.optional(PullRequestListEntry),
+    settled: Schema.optional(Schema.Boolean),
   }),
 );
 
@@ -75,11 +76,35 @@ export function useReviewSessions() {
       if (!handle.entry) return [];
       const entry = { ...handle.entry, environmentId: handle.environmentId };
       return reviewKey(entry) === key && reviewTarget(entry)
-        ? [{ entry, threadId: handle.threadId, startedAt: handle.startedAt }]
+        ? [
+            {
+              entry,
+              threadId: handle.threadId,
+              startedAt: handle.startedAt,
+              settled: !!handle.settled,
+            },
+          ]
         : [];
     })
     .sort((a, b) => b.startedAt - a.startedAt);
 }
+
+// Settlement belongs to this saved review, so a new run on the same PR starts visible.
+export function setReviewSettled(entry: ReviewEntry, threadId: ThreadId, settled: boolean) {
+  const key = reviewKey(entry);
+  writeLocalStorageValue(
+    storageKey,
+    (previous) => {
+      const handle = previous[key];
+      if (handle?.threadId !== threadId) return previous;
+      return { ...previous, [key]: { ...handle, settled } };
+    },
+    {},
+    Handles,
+    { keepRejected: true },
+  );
+}
+
 const startingAtom = Atom.make<ReadonlyMap<string, ReviewRun>>(new Map()).pipe(Atom.keepAlive);
 
 // Only load the runs slice for PRs with a recorded review. A shell transition

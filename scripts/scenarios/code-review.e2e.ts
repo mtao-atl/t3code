@@ -318,7 +318,16 @@ test(
             submittedAt: date,
             value: {
               headSha,
-              notes: "Checked the session lifetime.",
+              notes: [
+                "Checked the session lifetime.",
+                "```html",
+                '<svg viewBox="0 0 600 92" role="img" aria-label="Retry with a fresh session">',
+                '<g fill="none" stroke="currentColor" opacity=".45"><rect x="4" y="18" width="156" height="54" rx="8"/><rect x="440" y="18" width="156" height="54" rx="8"/><path d="M160 45h56l-6 -6m6 6-6 6M380 45h60l-6 -6m6 6-6 6"/></g>',
+                '<rect x="220" y="18" width="160" height="54" fill="#397de0" fill-opacity=".18" rx="8"/>',
+                '<g fill="currentColor" text-anchor="middle"><text x="82" y="50">401 response</text><text x="300" y="50">Refresh session</text><text x="518" y="50">Retry request</text></g></svg>',
+                "```",
+                "The retry currently uses the expired session.",
+              ].join("\n"),
               findings: [
                 {
                   path: "session.ts",
@@ -610,7 +619,25 @@ test(
     await app.screenshot("inline-draft");
     await screen.getByRole("button", "Review notes").tap();
     await expect(screen.getByText("Checked the session lifetime.")).toBeVisible();
+    await expect(screen.getByText("The retry currently uses the expired session.")).toBeVisible();
+    await expect(browser.locator('iframe[title="Review notes"]')).toBeVisible();
     await app.screenshot("review-result");
+    const original = screen.getByRole("button", "Open pull request", { exact: true });
+    await expect(original).toHaveText("Open pull request");
+    await expect(screen.getByRole("link", "Open in browser")).toHaveAttribute(
+      "href",
+      "https://bitbucket.org/example/demo/pull-requests/17",
+    );
+    await original.tap();
+    await expect(screen.getByText("session.ts", { exact: true })).toBeVisible();
+    await screen.getByRole("button", "1 draft").tap();
+    await expect(screen.getByText("Checked the session lifetime.")).toBeVisible();
+    await screen.getByRole("button", "Preview post (1)").tap();
+    await expect(screen.getByRole("button", "Post to Bitbucket")).toBeVisible();
+    await expect(screen.getByText(comment)).toBeVisible();
+    await screen.getByRole("button", "Edit drafts").tap();
+    await expect(screen.getByRole("button", "Edit draft")).toBeVisible();
+    expect(await browser.evaluate(() => sessionStorage.getItem("posted"))).toBe(null);
     const sent = await browser.evaluate(() => ({
       unscoped: sessionStorage.getItem("unscoped"),
       instructions: sessionStorage.getItem("instructions"),
@@ -619,6 +646,7 @@ test(
     expect(sent.unscoped).toBe(null);
     expect(sent.linked).toBe("https://bitbucket.org/example/demo/pull-requests/17");
     expect(sent.instructions).toContain("$review");
+    expect(sent.instructions).toContain("```html");
     expect(sent.instructions).toContain(instructions);
     await t3.open("/mission-control");
     await expect(screen.getByRole("region", "Working")).toBeVisible();
@@ -631,6 +659,18 @@ test(
     await toggleReviews.tap();
     await expect(reviews.getByRole("link")).toHaveCount(0);
     await toggleReviews.tap();
+    const settled = screen.getByRole("button", "Settled threads", { exact: true });
+    await reviews.getByRole("button", "Settle thread").tap();
+    await expect(reviews).toHaveCount(0);
+    await expect(demo.getByText("· Drafts ready")).toBeVisible();
+    await t3.open("/code-review");
+    await expect(settled).toBeVisible();
+    await expect(reviews).toHaveCount(0);
+    await settled.tap();
+    await expect(reviews.getByRole("link", /Handle stale sessions/)).toBeVisible();
+    await reviews.getByRole("button", "Un-settle thread").tap();
+    await expect(settled).toHaveCount(0);
+    await expect(reviews.getByText("Drafts ready")).toBeVisible();
     await repositories.tap();
     await demoOption.tap();
     await browser.keyboard.press("Escape");
@@ -638,6 +678,10 @@ test(
     await reviews.getByRole("link", /Handle stale sessions/).tap();
     await expect(screen.getByText(comment)).toBeVisible();
     expect(await browser.evaluate(() => location.pathname)).toBe("/code-review");
+    await original.tap();
+    await expect(screen.getByText("Retry the request with the current session.")).toBeVisible();
+    await screen.getByRole("button", "1 draft").tap();
+    await expect(screen.getByText(comment)).toBeVisible();
     await screen.getByRole("button", "Code Review", { exact: true }).last().tap();
     await expect(demo.getByText("· Drafts ready")).toBeVisible();
     await expect(queue.getByRole("listitem")).toHaveCount(2);
@@ -674,6 +718,7 @@ test(
     await expect(queue.getByText("· Reviewing")).toHaveCount(2);
     await expect(reviews.getByText("Reviewing", { exact: true })).toHaveCount(2);
     await expect(reviews.getByText("Posted", { exact: true })).toBeVisible();
+    await expect(reviews.getByRole("button", "Settle thread", { exact: true })).toHaveCount(1);
     await expect(reviews.getByRole("group").first()).toHaveAttribute("aria-label", "example/tools");
     await expect(demo.getByRole("listitem")).toHaveCount(2);
     await expect(demo.getByText("· Posted")).toBeVisible();

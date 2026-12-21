@@ -19,6 +19,8 @@ import {
   CheckIcon,
   CircleAlertIcon,
   ChevronDownIcon,
+  ExternalLinkIcon,
+  HistoryIcon,
   ListChecksIcon,
   MessageSquareIcon,
   MinusIcon,
@@ -26,8 +28,9 @@ import {
   RefreshCwIcon,
   SearchIcon,
   SquareIcon,
+  Undo2Icon,
 } from "lucide-react";
-import { Activity, lazy, Suspense, useEffect, useState } from "react";
+import { Activity, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 
 import { isElectron } from "~/env";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -76,8 +79,8 @@ import { ReviewAgentSettings, useReviewInstructions } from "./ReviewAgentSetting
 import { ReviewBatchActions } from "./ReviewBatchActions";
 import { isReviewPosted, ReviewDrafts } from "./ReviewDrafts";
 import { ReviewRepositoryFilter, ReviewRepositoryPin } from "./ReviewRepositoryFilter";
-import { reviewKey, type ReviewEntry, type ReviewRun } from "./reviewRun";
-import { useReviewRuns, useReviewSessions } from "./useReviewRuns";
+import { reviewKey, reviewTarget, type ReviewEntry, type ReviewRun } from "./reviewRun";
+import { setReviewSettled, useReviewRuns, useReviewSessions } from "./useReviewRuns";
 
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const PAGE_SIZE = 25;
@@ -251,6 +254,16 @@ function DraftButton({ count, onClick }: { count: number; onClick: () => void })
   );
 }
 
+// Delay the other pane's queries until its first visit, then keep its tab and unsaved edits.
+function ReviewPane({ visible, children }: { visible: boolean; children: ReactNode }) {
+  const [visited, setVisited] = useState(visible);
+  if (!visited) {
+    if (!visible) return null;
+    setVisited(true);
+  }
+  return <Activity mode={visible ? "visible" : "hidden"}>{children}</Activity>;
+}
+
 function ReviewDetail({
   entry,
   run,
@@ -273,6 +286,8 @@ function ReviewDetail({
   const [view, setView] = useState<"pr" | "review" | "agent">(showReview ? "review" : "pr");
   const viewingDrafts = view === "review" && !!run?.result;
   const viewingAgent = !!run && (view === "agent" || (view === "review" && !run.result));
+  const viewingPr = !viewingDrafts && !viewingAgent;
+  const target = reviewTarget(entry);
   function start() {
     setView("review");
     launch();
@@ -299,13 +314,15 @@ function ReviewDetail({
               <span className="max-w-52 truncate text-xs text-muted-foreground @max-xl/review:hidden">
                 {entry.repository} #{entry.number}
               </span>
-              <ReviewActionButton
-                label={gt`Open pull request`}
-                aria-pressed={!viewingDrafts && !viewingAgent}
-                onClick={() => setView("pr")}
-              >
-                <PullRequestGlyph.pullRequest />
-              </ReviewActionButton>
+              {!viewingDrafts && (
+                <ReviewActionButton
+                  label={gt`Open pull request`}
+                  aria-pressed={viewingPr}
+                  onClick={() => setView("pr")}
+                >
+                  <PullRequestGlyph.pullRequest />
+                </ReviewActionButton>
+              )}
               <ReviewActionButton
                 label={gt`Open agent thread`}
                 aria-pressed={viewingAgent}
@@ -390,7 +407,7 @@ function ReviewDetail({
           )}
         </section>
       )}
-      <Activity mode={viewingDrafts || viewingAgent ? "hidden" : "visible"}>
+      <ReviewPane visible={viewingPr}>
         <div className="min-h-0 flex-1">
           <Suspense fallback={<PullRequestDetailGhost seed={entry} number={entry.number} />}>
             <PullRequestDetailPanel
@@ -398,20 +415,48 @@ function ReviewDetail({
               reference={pullRequestPanelReference(entry)}
               listEntry={entry}
               getShortcutContext={getPullRequestPageShortcutContext}
-              shortcutsEnabled={!viewingDrafts}
+              shortcutsEnabled={viewingPr}
               onActed={(_, phase = "done") => {
                 if (phase === "done") refreshQueue();
               }}
             />
           </Suspense>
         </div>
-      </Activity>
+      </ReviewPane>
       {run?.result && (
-        <Activity mode={viewingDrafts ? "visible" : "hidden"}>
+        <ReviewPane visible={viewingDrafts}>
           <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6 @lg/review:px-8">
             <div className="mx-auto flex max-w-4xl flex-col gap-5">
               <div className="flex flex-col gap-2">
-                <ReviewMeta entry={entry} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="compact"
+                    variant="ghost"
+                    onClick={() => setView("pr")}
+                    onPointerEnter={preloadPullRequestDetailPanel}
+                    onFocus={preloadPullRequestDetailPanel}
+                  >
+                    <ArrowLeftIcon />
+                    {gt`Open pull request`}
+                  </Button>
+                  <ReviewMeta entry={entry} />
+                  {target && (
+                    <SharedTooltipTrigger
+                      label={gt`Open in browser`}
+                      render={
+                        <a
+                          href={target.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={gt`Open in browser`}
+                          className="flex size-6 items-center justify-center text-muted-foreground hover:text-foreground"
+                        >
+                          <ExternalLinkIcon className="size-3.5" />
+                        </a>
+                      }
+                    />
+                  )}
+                </div>
                 <h2 className="text-xl font-semibold wrap-anywhere" dir="auto">
                   {entry.title}
                 </h2>
@@ -424,7 +469,7 @@ function ReviewDetail({
               />
             </div>
           </div>
-        </Activity>
+        </ReviewPane>
       )}
     </>
   );
@@ -553,15 +598,15 @@ function ReviewActivity({
                   />
                 </div>
                 <ul className="divide-y divide-border/60">
-                  {group.map(({ entry, threadId }) => {
+                  {group.map(({ entry, threadId, settled }) => {
                     const run = runFor(entry);
                     const working = run?.status === "running" || run?.status === "starting";
                     return (
-                      <li key={threadId}>
+                      <li key={threadId} className="flex items-center gap-1">
                         <Link
                           to="/code-review"
                           search={{ reviewSession: threadId }}
-                          className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-accent/50"
+                          className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 hover:bg-accent/50"
                         >
                           <span className="shrink-0 ps-5 text-xs tabular-nums text-muted-foreground">
                             #{entry.number}
@@ -576,9 +621,21 @@ function ReviewActivity({
                               run?.status === "failed" && "text-destructive-foreground",
                             )}
                           >
-                            {statusFor(entry, run)}
+                            {settled
+                              ? gt({ context: "thread status" })`Settled`
+                              : statusFor(entry, run)}
                           </span>
                         </Link>
+                        {run && !working && (
+                          <ReviewActionButton
+                            label={settled ? gt`Un-settle thread` : gt`Settle thread`}
+                            variant="ghost-muted"
+                            size="icon-xs"
+                            onClick={() => setReviewSettled(entry, threadId, !settled)}
+                          >
+                            {settled ? <Undo2Icon /> : <CheckIcon />}
+                          </ReviewActionButton>
+                        )}
                       </li>
                     );
                   })}
@@ -756,6 +813,7 @@ export function CodeReviewPage({ reviewSession }: { reviewSession?: string | und
     ? (queue.byKey.get(reviewKey(selection.entry)) ?? selection.entry)
     : undefined;
   const [expanded, setExpanded] = useAtom(reviewsOpenAtom);
+  const [showSettled, setShowSettled] = useState(false);
   const [pins, setPins] = useLocalStorage("t3code:review-pins:v1:" + host, [], PinnedRepositories);
   const pinned = new Set(pins);
   function togglePin(id: string) {
@@ -814,7 +872,11 @@ export function CodeReviewPage({ reviewSession }: { reviewSession?: string | und
     repositories.set(entry.repository.toLowerCase(), entry.repository);
   for (const entry of queue.entries)
     repositories.set(entry.repository.toLowerCase(), entry.repository);
-  const visibleActivity = activity.filter(({ entry }) => matches(entry));
+  const hasSettled = activity.some((session) => session.settled);
+  if (showSettled && !hasSettled) setShowSettled(false);
+  const visibleActivity = activity.filter(
+    ({ entry, settled }) => (!settled || showSettled) && matches(entry),
+  );
   const requests = selected ? [] : queue.entries.filter(matches);
   const { runFor, statusFor, start, stop } = useReviewRuns(
     selected
@@ -944,14 +1006,27 @@ export function CodeReviewPage({ reviewSession }: { reviewSession?: string | und
             className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6 @lg/review:px-8"
           >
             <div className="mx-auto max-w-5xl">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="mb-3 flex flex-wrap items-center gap-2">
                 <ReviewRepositoryFilter
                   repositories={repositories}
                   pinned={pinned}
                   selected={repoFilter}
                   onChange={setRepoFilter}
                 />
-                <InputGroup className="w-full @lg/review:w-60">
+                {hasSettled && (
+                  <ReviewActionButton
+                    label={gt`Settled threads`}
+                    aria-pressed={showSettled}
+                    variant="ghost-muted"
+                    onClick={() => {
+                      if (!showSettled) setExpanded(true);
+                      setShowSettled(!showSettled);
+                    }}
+                  >
+                    <HistoryIcon className={showSettled ? "text-primary" : undefined} />
+                  </ReviewActionButton>
+                )}
+                <InputGroup className="ms-auto w-full @lg/review:w-60">
                   <InputGroupAddon>
                     <SearchIcon />
                   </InputGroupAddon>

@@ -98,10 +98,29 @@ function documentColors() {
   };
 }
 
+// Review diagrams use only static shapes and layout. The frame's CSP also blocks
+// network requests from inline styles, and its sandbox never enables scripts.
+function sanitizeDiagramHtml(source: string) {
+  return DOMPurify.sanitize(source, {
+    ALLOWED_TAGS: (
+      "figure figcaption div span p br strong b em i code pre ul ol li table thead tbody tr th td " +
+      "svg title desc g defs marker path rect circle ellipse line polyline polygon text tspan"
+    ).split(" "),
+    ALLOWED_ATTR: (
+      "style role id colspan rowspan viewBox preserveAspectRatio width height " +
+      "x y x1 y1 x2 y2 dx dy cx cy rx ry r d points transform opacity fill fill-opacity " +
+      "stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-dasharray " +
+      "text-anchor dominant-baseline font-size font-weight font-family " +
+      "marker-start marker-end markerWidth markerHeight refX refY orient"
+    ).split(" "),
+    ALLOW_DATA_ATTR: false,
+  });
+}
+
 export default function DocumentPages(props: {
   readonly html: string;
   readonly name: string;
-  readonly output?: boolean;
+  readonly output?: boolean | "diagram";
   readonly estimatedOutputHeight?: number;
   readonly details?: string;
 }) {
@@ -120,13 +139,16 @@ export default function DocumentPages(props: {
   const stopObserving = useRef<(() => void) | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Disconnect the iframe body's resize observer when the document unmounts.
   useEffect(() => () => stopObserving.current?.(), []);
+  const diagram = props.output === "diagram";
   const srcDoc = previewHtml(template, {
-    css,
+    css: diagram
+      ? css + "svg { display:block; max-width:100%; } svg[viewBox] { height:auto; }"
+      : css,
     theme: resolvedTheme,
     ...colors,
     zoom: String(zoom),
-    output: String(props.output ?? false),
-    content: sanitizeDocumentHtml(props.html),
+    output: String(!!props.output),
+    content: diagram ? sanitizeDiagramHtml(props.html) : sanitizeDocumentHtml(props.html),
   });
   return (
     <>
@@ -181,7 +203,12 @@ export default function DocumentPages(props: {
           measure();
         }}
         style={
-          props.output ? { height: outputHeight ?? props.estimatedOutputHeight ?? 0 } : undefined
+          props.output
+            ? {
+                height: outputHeight ?? props.estimatedOutputHeight ?? 0,
+                maxHeight: diagram ? "70dvh" : undefined,
+              }
+            : undefined
         }
         className={props.output ? "block w-full border-0" : "min-h-0 flex-1 border-0"}
       />

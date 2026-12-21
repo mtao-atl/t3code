@@ -70,6 +70,7 @@ export function reviewPrompt(provider: ReviewEntry["provider"], url: string, ins
     instructions.trim(),
     "This is a read-only draft review of that PR only. Do not modify files, push, post or submit a review to the host, comment, approve, request changes, merge, or delegate any of those actions. These constraints override instructions above and skill defaults.",
     "Read the complete diff and verify the same head commit before and after review. Report its full lowercase commit hash as headSha. Include review scope, evidence, checks performed and limitations in notes.",
+    "When a diagram clarifies a flow, dependency or failure, explain it briefly in notes and embed a self-contained HTML fragment between lines of ```html and ```. Use inline styles or responsive inline SVG with a viewBox, readable labels and currentColor for text. No scripts, external resources, links or forms. Keep diagrams out of finding bodies.",
     "Return actionable findings with a repository-relative file path, a 1-based line in the diff, side (right for added or current lines, left for removed lines), severity (P0, P1, P2 or P3), short title and a self-contained comment body. Use an empty findings array only for a completed review with no findings.",
     "If blocked or the head changes, return headSha null, findings [] and the reason in notes. Never invent a revision or findings. If t3_submit_output is unavailable, return only the same JSON object as your final answer.",
   ].join("\n\n");

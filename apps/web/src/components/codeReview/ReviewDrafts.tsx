@@ -9,9 +9,9 @@ import {
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, EyeIcon, PencilIcon, RefreshCwIcon, SendIcon } from "lucide-react";
-import { useContext, useState } from "react";
+import { lazy, Suspense, useContext, useState, type ReactNode } from "react";
 
 import {
   readLocalStorageValue,
@@ -31,6 +31,36 @@ import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Textarea } from "../ui/textarea";
 import { reviewKey, type ReviewEntry, type ReviewFinding, type ReviewResult } from "./reviewRun";
+
+const DocumentPages = lazy(() => import("../files/DocumentPages"));
+
+function ReviewNotes({ notes }: { notes: string }) {
+  const gt = useGT();
+  const blocks: ReactNode[] = [];
+  let start = 0;
+  function appendText(end: number) {
+    const text = notes.slice(start, end).trim();
+    if (text)
+      blocks.push(
+        <p key={start} className="text-sm whitespace-pre-wrap wrap-anywhere">
+          {text}
+        </p>,
+      );
+  }
+  for (const match of notes.matchAll(
+    /^ {0,3}```html[ \t]*\r?\n([\s\S]*?)^ {0,3}```[ \t]*\r?$/gim,
+  )) {
+    appendText(match.index);
+    blocks.push(
+      <Suspense key={match.index} fallback={null}>
+        <DocumentPages html={match[1]!} name={gt`Review notes`} output="diagram" />
+      </Suspense>,
+    );
+    start = match.index + match[0].length;
+  }
+  appendText(notes.length);
+  return blocks;
+}
 
 const Change = Schema.Struct({
   body: Schema.String,
@@ -105,6 +135,7 @@ export function ReviewDrafts({ entry, threadId, review, onReviewAgain }: ReviewD
 }
 
 type Submission = { id: string; comment: PullRequestReviewCommentDraft };
+type PreviewComment = Pick<ReviewFinding, "path" | "side" | "line" | "body"> & { id: string };
 
 function DraftEditor({
   entry,
@@ -113,6 +144,7 @@ function DraftEditor({
   storageKey,
 }: Omit<ReviewDraftProps, "threadId"> & { storageKey: string }) {
   const gt = useGT();
+  const m = useMessages();
   const { environmentId, provider, repository, number, host } = entry;
   const brand = provider === "bitbucket" ? "Bitbucket" : "GitHub";
   const reference = pullRequestPanelReference(entry);
@@ -123,7 +155,7 @@ function DraftEditor({
     writeLocalStorageValue(storageKey, next, initial, Session, { keepRejected: true });
   const [notes, setNotes] = useState(review.findings.length === 0);
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
-  const [preview, setPreview] = useState<Submission[] | null>(null);
+  const [preview, setPreview] = useState<PreviewComment[] | null>(null);
   const registry = useContext(RegistryContext);
   const pending = postingAtom(storageKey);
   const posting = useAtomValue(pending);
@@ -131,6 +163,12 @@ function DraftEditor({
   const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const submit = useAtomCommand(pullRequestEnvironment.submitReview, { reportFailure: false });
   const needDiff = !drafts.posted && review.findings.length > 0;
+  const findings = review.findings.map((finding, index) => {
+    const { path, side, line } = finding;
+    const id = JSON.stringify([index, path, side, line]);
+    const { status, body } = drafts.changes[id] ?? { status: "include", body: finding.body };
+    return { id, finding, status, body };
+  });
   const detail = useEnvironmentQuery(
     needDiff
       ? pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } })
@@ -142,7 +180,10 @@ function DraftEditor({
     environmentId,
     reference,
     headSha: review.headSha,
-    wantedPaths: needDiff && sameHead ? review.findings.map((f) => f.path) : [],
+    wantedPaths:
+      needDiff && sameHead && !notes
+        ? findings.filter(({ status }) => status === "include").map(({ finding }) => finding.path)
+        : [],
   });
   function postingBlock() {
     if (!needDiff) return null;
@@ -170,16 +211,22 @@ function DraftEditor({
   }
 
   const blocked = postingBlock();
-  const rows = review.findings.map((finding, index) => {
+  const rows = findings.map(({ id, finding, status, body }) => {
     const { path, side, line } = finding;
-    const id = JSON.stringify([index, path, side, line]);
-    const { status, body } = drafts.changes[id] ?? { status: "include", body: finding.body };
-    const file = sameHead ? diff.files.get(path) : undefined;
+    const file = sameHead && !notes && status === "include" ? diff.files.get(path) : undefined;
     const position =
       file && resolveDiffReviewPosition(file, line, side === "left" ? "deletions" : "additions");
-    return { id, finding, file, position, status, body };
+    return { id, finding, file, position, status, body: editing?.id === id ? editing.body : body };
   });
   const selected = rows.filter((row) => row.status === "include");
+  const previewComments = () =>
+    selected.map(({ id, finding: { path, side, line }, body }) => ({
+      id,
+      path,
+      side,
+      line,
+      body,
+    }));
   const submissions = selected.flatMap(({ id, finding, position, body }) =>
     position && body.trim() && body.length <= 65_536
       ? [{ id, comment: { path: finding.path, position, body } }]
@@ -188,13 +235,14 @@ function DraftEditor({
   const update = (id: string, change: typeof Change.Type) =>
     save({ ...drafts, changes: { ...drafts.changes, [id]: change } });
 
+  const canPost = !blocked && selected.length > 0 && submissions.length === selected.length;
   async function publish() {
-    if (!preview || registry.get(pending) || blocked || drafts.posted) return;
+    if (!preview || registry.get(pending) || !canPost || drafts.posted) return;
     // The preview is a snapshot. Another window may have changed or posted it since then.
     const latest = readLocalStorageValue(storageKey, initial, Session);
     if (
       JSON.stringify(latest) !== JSON.stringify(saved) ||
-      JSON.stringify(preview) !== JSON.stringify(submissions)
+      JSON.stringify(preview) !== JSON.stringify(previewComments())
     ) {
       setError(gt`The drafts changed. Preview them again before posting.`);
       setPreview(null);
@@ -203,7 +251,8 @@ function DraftEditor({
     // Navigation must not release this lock while the PR host is processing a submission.
     const release = registry.mount(pending);
     registry.set(pending, true);
-    await postComments(preview).finally(() => {
+    setEditing(null);
+    await postComments(submissions).finally(() => {
       registry.set(pending, false);
       release();
       setPreview(null);
@@ -264,25 +313,34 @@ function DraftEditor({
     return <p role="status" className="py-3 text-sm text-muted-foreground">{gt`Posting…`}</p>;
   }
   if (preview && !drafts.posted) {
+    const missing = new Set(selected.filter((row) => !row.position).map((row) => row.id));
     return (
       <section className="space-y-3 text-sm">
         <h2 className="text-base font-semibold">{gt`Post selected comments to ${{ brand }}?`}</h2>
         <div className="text-xs wrap-anywhere text-muted-foreground">
           {host}/{repository} #{number} · <code>{review.headSha.slice(0, 12)}</code>
         </div>
-        {preview.map(({ id, comment }) => {
-          const pos = comment.position;
-          const left = pos.kind === "deleted" || (pos.kind === "context" && pos.side === "left");
-          return (
-            <div key={id} className="space-y-2 border-t pt-3">
-              <code className="block text-xs wrap-anywhere text-muted-foreground">
-                {comment.path}#{left ? "L" : "R"}
-                {left ? pos.oldLine : pos.newLine}
-              </code>
-              <p className="whitespace-pre-wrap wrap-anywhere">{comment.body}</p>
-            </div>
-          );
-        })}
+        {preview.map(({ id, path, side, line, body }) => (
+          <div key={id} className="space-y-2 border-t pt-3">
+            <code className="block text-xs wrap-anywhere text-muted-foreground">
+              {path}#{side === "left" ? "L" : "R"}
+              {line}
+            </code>
+            <p className="whitespace-pre-wrap wrap-anywhere">{body}</p>
+            {!body.trim() ? (
+              <p role="alert" className="text-xs text-warning-foreground">{gt`Add a comment…`}</p>
+            ) : body.length > 65_536 ? (
+              <p role="alert" className="text-xs text-warning-foreground">
+                {m(msg`Use ${{ max: 65_536 }} characters or fewer.`)}
+              </p>
+            ) : !blocked && missing.has(id) ? (
+              <p
+                role="alert"
+                className="text-xs text-warning-foreground"
+              >{gt`This line isn’t in the available diff. Deselect this draft to post the others.`}</p>
+            ) : null}
+          </div>
+        ))}
         <p className="border-t pt-3 text-xs text-muted-foreground">{gt`These inline comments will appear under your name. This won’t approve the pull request or request changes.`}</p>
         {warning}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -292,7 +350,7 @@ function DraftEditor({
             disabled={posting}
             onClick={() => setPreview(null)}
           >{gt`Edit drafts`}</Button>
-          <Button size="sm" disabled={posting || !!blocked} onClick={() => void publish()}>
+          <Button size="sm" disabled={posting || !canPost} onClick={() => void publish()}>
             <SendIcon />
             {posting ? gt`Posting…` : gt`Post to ${{ brand }}`}
           </Button>
@@ -325,10 +383,11 @@ function DraftEditor({
           <Button
             className="ms-auto"
             size="sm"
-            disabled={!!blocked || editing !== null || count === 0 || count !== submissions.length}
+            disabled={count === 0}
             onClick={() => {
               setError(null);
-              setPreview(submissions);
+              setNotes(false);
+              setPreview(previewComments());
             }}
           >
             <EyeIcon />
@@ -346,7 +405,7 @@ function DraftEditor({
           <p className="text-xs text-muted-foreground">
             {gt`Reviewed commit`} <code>{review.headSha.slice(0, 12)}</code>
           </p>
-          <p className="text-sm whitespace-pre-wrap wrap-anywhere">{review.notes}</p>
+          <ReviewNotes notes={review.notes} />
         </div>
       ) : (
         <>
