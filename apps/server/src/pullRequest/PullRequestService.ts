@@ -1831,6 +1831,9 @@ const make = Effect.gen(function* () {
         input.item.viewerReviewRequested ??
         (input.item.author?.login.toLowerCase() !== viewer &&
           input.item.reviewRequestLogins.some((login) => login.toLowerCase() === viewer)),
+      ...(input.item.viewerReviewDecision === undefined
+        ? {}
+        : { viewerReviewDecision: input.item.viewerReviewDecision }),
       labels: input.item.labels,
       ...(input.item.reviewDecision === undefined || input.item.reviewDecision === null
         ? {}

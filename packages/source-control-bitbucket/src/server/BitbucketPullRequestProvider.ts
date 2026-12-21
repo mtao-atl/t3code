@@ -144,6 +144,7 @@ function toChangeRequest(
     ...(viewerAccountId === undefined || pullRequest.reviewerIds.length === 0
       ? {}
       : { viewerReviewRequested: pullRequest.reviewerIds.includes(viewerAccountId) }),
+    viewerReviewDecision: pullRequest.viewerReviewDecision,
     labels: [],
   };
 }

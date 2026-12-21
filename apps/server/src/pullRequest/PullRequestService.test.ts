@@ -422,7 +422,12 @@ it.effect("scopes review requests to each account and reads past unrelated fallb
                   reviewRequestLogins: ["bilal"],
                   viewerReviewRequested: false,
                 },
-                { ...changeRequest(2, "2026-07-02T00:00:00Z"), reviewRequestLogins: ["Bilal"] },
+                {
+                  ...changeRequest(2, "2026-07-02T00:00:00Z"),
+                  reviewRequestLogins: ["Bilal"],
+                  viewerReviewDecision: "changes-requested" as const,
+                  reviewDecision: "approved" as const,
+                },
               ];
               return {
                 items: rows.slice(offset, offset + limit),
@@ -446,6 +451,8 @@ it.effect("scopes review requests to each account and reads past unrelated fallb
       [2, 2],
     );
     assert.deepStrictEqual(result.viewers, { "bitbucket.org": "bilal" });
+    assert.strictEqual(result.entries[0]?.viewerReviewDecision, "changes-requested");
+    assert.strictEqual(result.entries[0]?.reviewDecision, "approved");
     const all = yield* service.list({ state: "open", involvement: "all" });
     assert.lengthOf(all.entries, 4);
   }),

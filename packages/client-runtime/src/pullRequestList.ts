@@ -421,6 +421,7 @@ export function pullRequestListRowsAreEqual(
       previous.deletions === next.deletions &&
       previous.checksState === next.checksState &&
       previous.reviewDecision === next.reviewDecision &&
+      previous.viewerReviewDecision === next.viewerReviewDecision &&
       previous.viewerReviewRequested === next.viewerReviewRequested &&
       previous.author?.login === next.author?.login &&
       previous.author?.avatarUrl === next.author?.avatarUrl &&

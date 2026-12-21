@@ -6979,6 +6979,7 @@
   "15b1f31fd5d2a7c1": "Reason for requesting changes on every selected pull request",
   "1549a5d96bbb3b25": "Approve",
   "f398801cdffd7c63": "You approved",
+  "1519ce8eff61b5ba": "You requested changes",
   "7a05b13179a956f4": "Without write access, your approval is visible but doesn't count toward required reviews.",
   "0521b5748d7f17ca": "Request changes",
   "53d767a55055a9e8": "Rebase onto main",

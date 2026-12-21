@@ -843,7 +843,14 @@ describe("listChangeRequestsAcross", () => {
       const checks: Array<string> = [];
       const read = yield* providerAnswering({
         pages: [
-          { items: [searched("acme/web")], truncated: true },
+          {
+            items: [
+              { ...searched("acme/web"), hasTeamReviewRequest: true },
+              { ...searched("acme/docs"), viewerReviewDecision: "approved" },
+              { ...searched("acme/docs"), number: 2 },
+            ],
+            truncated: true,
+          },
           { items: [], truncated: false },
         ],
         checks,
@@ -852,6 +859,8 @@ describe("listChangeRequestsAcross", () => {
       const first = yield* read(request);
       expect(first.unresolved).toEqual([]);
       expect(first.items[0]?.reviewRequestLogins).toEqual(["viewer"]);
+      expect(first.items[1]?.reviewRequestLogins).toEqual(["viewer"]);
+      expect(first.items[2]?.reviewRequestLogins).toEqual([]);
       expect((yield* read(request)).unresolved).toEqual([]);
       expect(checks).toEqual([]);
     }),

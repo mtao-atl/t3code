@@ -1210,7 +1210,9 @@ function matchesUnsortedListing(
     input.involvement === "all" ||
     (input.involvement === "authored"
       ? item.author?.login.toLowerCase() === viewer
-      : item.hasTeamReviewRequest ||
+      : item.viewerReviewRequested ||
+        item.viewerReviewDecision !== undefined ||
+        item.hasTeamReviewRequest ||
         item.reviewRequestLogins.some((login) => login.toLowerCase() === viewer));
   return matchesState && matchesInvolvement && matchesFilters(item, input.filters, input.viewer);
 }
@@ -1219,6 +1221,7 @@ const SEARCH_REPOSITORY = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
 /** Unquoted repo: values must not inject qualifiers. */
 function searchQuery(input: {
+  readonly host: string;
   readonly repositories: ReadonlyArray<string>;
   readonly state: PullRequestListState;
   readonly involvement: PullRequestInvolvement;
@@ -1226,24 +1229,35 @@ function searchQuery(input: {
   readonly query?: string | undefined;
   readonly cursor?: Pick<ProviderListCursor, "updatedBefore"> | undefined;
   readonly filters?: PullRequestListFilters | undefined;
-}): string | null {
+}) {
   if (input.repositories.length === 0) return null;
   const repositories = input.repositories.map((repository) => repository.trim());
   if (!repositories.every((repository) => SEARCH_REPOSITORY.test(repository))) return null;
   const query = input.query?.trim() ?? "";
-  return [
+  const reviewing = input.involvement === "reviewing";
+  // GitHub removes a fulfilled request. Keep the viewer's verdicts in the open review queue.
+  const advanced = reviewing && input.state === "open" && input.host.toLowerCase() === "github.com";
+  const requested = `review-requested:${input.viewer}`;
+  const repos = repositories.map((repository) => `repo:${repository}`);
+  const q = [
     "is:pr",
     ...(input.state === "open" ? ["is:open"] : []),
     ...(input.state === "closed" ? ["is:closed", "is:unmerged"] : []),
     ...(input.state === "merged" ? ["is:merged"] : []),
     ...(input.involvement === "authored" ? [`author:${input.viewer}`] : []),
-    ...(input.involvement === "reviewing" ? [`review-requested:${input.viewer}`] : []),
+    ...(reviewing ? [advanced ? `(${requested} OR reviewed-by:${input.viewer})` : requested] : []),
     ...(query.length === 0 ? [] : [searchPhrase(query)]),
     ...(input.cursor === undefined ? [] : [`updated:<=${input.cursor.updatedBefore}`]),
     ...filterQualifiers(input.filters, input.viewer),
     "sort:updated-desc",
-    ...repositories.map((repository) => `repo:${repository}`),
+    ...(advanced && repos.length > 1 ? [`(${repos.join(" OR ")})`] : repos),
   ].join(" ");
+  return {
+    q,
+    type: advanced ? "ISSUE_ADVANCED" : "ISSUE",
+    reviewing,
+    viewer: input.viewer,
+  } as const;
 }
 
 const decodeRevisionRefs = Schema.decodeUnknownOption(
@@ -2385,12 +2399,14 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const searchWithStacks = (list: {
-    readonly q: string;
-    readonly first: number;
-    readonly after: string | null;
-    readonly brief: boolean;
-  }) =>
+  type SearchQuery = NonNullable<ReturnType<typeof searchQuery>>;
+  const searchWithStacks = (
+    list: SearchQuery & {
+      readonly first: number;
+      readonly after: string | null;
+      readonly brief: boolean;
+    },
+  ) =>
     client
       .PullRequestSearchWithStacks({ ...list, stats: false })
       .pipe(Effect.map(({ search }) => search));
@@ -2401,13 +2417,16 @@ export const make = Effect.gen(function* () {
    * next one's first row. Null when those differ or GitHub refuses a cursor.
    */
   const searchInSlices = Effect.fnUntraced(
-    function* ({ q, first }: { readonly q: string; readonly first: number }) {
+    function* ({
+      first,
+      ...query
+    }: SearchQuery & { readonly first: number; readonly after: string | null }) {
       const slices = yield* Effect.forEach(
         Arr.range(0, Math.ceil(first / SEARCH_SLICE_ROWS) - 1),
         (index) => {
           const start = index * SEARCH_SLICE_ROWS;
           return searchWithStacks({
-            q,
+            ...query,
             first: Math.min(SEARCH_SLICE_ROWS + 1, first - start),
             after: start === 0 ? null : Base64.encode(`cursor:${start}`),
             brief: true,
@@ -2612,7 +2631,7 @@ export const make = Effect.gen(function* () {
           (after, rows) =>
             (continues
               ? (legacy ? client.PullRequestSearchLegacy : client.PullRequestSearch)({
-                  q: query,
+                  ...query,
                   first: pageRows(rows),
                   after,
                   stats: true,
@@ -2621,6 +2640,8 @@ export const make = Effect.gen(function* () {
               : (legacy ? client.PullRequestListLegacy : client.PullRequestList)({
                   owner,
                   name,
+                  viewer: query.viewer,
+                  reviewing: query.reviewing,
                   states: LIST_STATES[input.state],
                   first: pageRows(after === null ? Math.min(rows, requestedRows) : rows),
                   after,
@@ -2752,7 +2773,7 @@ export const make = Effect.gen(function* () {
           ? Math.min(wanted, PULL_REQUEST_SEARCH_MAX_ROWS)
           : wanted,
         (after, rows) => {
-          const list = { q: query, first: pageRows(rows), after };
+          const list = { ...query, first: pageRows(rows), after };
           const whole = stacks
             ? searchWithStacks({ ...list, brief })
             : (legacy ? client.PullRequestSearchLegacy : client.PullRequestSearch)({
@@ -2764,7 +2785,9 @@ export const make = Effect.gen(function* () {
             stacks && brief && after === null && list.first > 2 * SEARCH_SLICE_ROWS
               ? searchInSlices(list).pipe(Effect.filterOrElse(Predicate.isNotNull, () => whole))
               : whole;
-          return (stacks && !brief ? lists.search(list, whole) : inSlices).pipe(
+          // Reviewer rows have four connections instead of three. Keep the refresh under 150.
+          const movedFirst = query.reviewing ? 36 : 49;
+          return (stacks && !brief ? lists.search({ ...list, movedFirst }, whole) : inSlices).pipe(
             graphql({ ...input, operation: "searchPullRequests" }),
             Effect.map((search) => {
               const page = toPullRequestRows(search, legacy);

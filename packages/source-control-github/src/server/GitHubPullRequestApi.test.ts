@@ -1524,6 +1524,69 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("reads the viewer's last verdict independently of other reviewers", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-07-02T00:00:00Z"));
+      const row = searchItem(1, "acme/web", "2026-07-01T00:00:00Z");
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          searchPage(
+            ["APPROVED", "CHANGES_REQUESTED", "DISMISSED", "APPROVED", null].map((state, i) => ({
+              ...searchItem(i + 1, "acme/web", row.updatedAt),
+              reviewDecision: "APPROVED",
+              viewerLatestReviewRequest: i === 4 ? { id: "request-outside-page" } : null,
+              reviewRequests: {
+                nodes: Array.from({ length: 20 }, (_, index) => ({
+                  requestedReviewer: { __typename: "User", login: `other-${index}` },
+                })),
+              },
+              viewerReview: { nodes: state ? [{ state, isMinimized: i === 3 }] : [] },
+            })),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const read = cli.searchPullRequests({
+        cwd: "/w",
+        host: "github.com",
+        repositories: ["acme/web", "acme/api"],
+        state: "open",
+        involvement: "reviewing",
+        viewer: "bilal",
+        limit: 99,
+      });
+      const batch = yield* read;
+      expect(varsAt(0)).toMatchObject({
+        type: "ISSUE_ADVANCED",
+        q: "is:pr is:open (review-requested:bilal OR reviewed-by:bilal) sort:updated-desc (repo:acme/web OR repo:acme/api)",
+        viewer: "bilal",
+        reviewing: true,
+      });
+      expect(batch.items.map((entry) => entry.viewerReviewDecision)).toEqual([
+        "approved",
+        "changes-requested",
+        undefined,
+        undefined,
+        undefined,
+      ]);
+      expect(batch.items[1]?.reviewDecision).toBe("approved");
+      expect(batch.items[4]?.viewerReviewRequested).toBe(true);
+
+      // A short refresh omits the unchanged row's review pages.
+      const search = { pageInfo: lastPage, nodes: [searchItem(2, "acme/web", row.updatedAt)] };
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output(encodeJson({ data: { search, moved: { nodes: [] } } }))),
+      );
+      expect((yield* read).items[0]?.viewerReviewDecision).toBe("changes-requested");
+      expect(varsAt(1)).toMatchObject({
+        type: "ISSUE_ADVANCED",
+        reviewing: true,
+        viewer: "bilal",
+        movedFirst: 36,
+      });
+    }),
+  );
+
   it.effect("keeps a searched-for qualifier inside the phrase", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(Effect.succeed(searchPage([])));

@@ -37,16 +37,17 @@ import type {
 import { definition } from "../shared/definition.ts";
 
 /**
- * `review-requested:<viewer>` search rows include the viewer's team requests, which name no login,
- * so record the viewer as requested. Search rows only: the listing fallback cannot tell whether the
- * viewer belongs to a requested team.
+ * Searches also cover team requests and completed reviews. A comment alone doesn't make
+ * the viewer a reviewer. Only search can tell whether a team request is for the viewer.
  */
-function withViewerRequested<T extends { readonly reviewRequestLogins: ReadonlyArray<string> }>(
+function withViewerRequested<T extends GitHubPullRequestListItem>(
   item: T,
   input: { readonly involvement: string; readonly viewer: string },
+  searched = true,
 ): T {
   const viewer = input.viewer.toLowerCase();
   return input.involvement === "reviewing" &&
+    (item.viewerReviewDecision !== undefined || (searched && item.hasTeamReviewRequest)) &&
     !item.reviewRequestLogins.some((login) => login.toLowerCase() === viewer)
     ? { ...item, reviewRequestLogins: [...item.reviewRequestLogins, input.viewer] }
     : item;
@@ -526,7 +527,7 @@ export const make = Effect.gen(function* () {
               Effect.map((items) => ({
                 ...page,
                 items: items.map((item) => ({
-                  ...(page.continues ? withViewerRequested(item, input) : item),
+                  ...withViewerRequested(item, input, page.continues),
                   author: withAvatar(item.author, new Map<string, string>(), input.host),
                 })),
               })),

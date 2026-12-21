@@ -415,6 +415,8 @@ export function buildReviewSubmission(input: {
 
 export interface GitHubPullRequestListItem {
   readonly nodeId?: string;
+  readonly viewerReviewRequested?: boolean;
+  readonly viewerReviewDecision?: PullRequestReviewDecision;
   readonly stack?: PullRequestStackMembership;
   readonly number: number;
   readonly title: string;
@@ -1031,6 +1033,8 @@ function toRow(
   const dotCom = decodeRowDotCom(entry);
   const stack = Exit.isSuccess(dotCom) ? toStackMembership(dotCom.value) : undefined;
   const checks = decodeRowChecks(entry);
+  const vote = "viewerReview" in node ? nodesOf(node.viewerReview)[0] : undefined;
+  const viewerReviewDecision = vote && !vote.isMinimized ? toReviewDecision(vote.state) : null;
   const reviewRequests = nodesOf(node.reviewRequests).flatMap(
     (request): ReadonlyArray<ReviewRequestFields> => {
       const reviewer = request.requestedReviewer;
@@ -1044,6 +1048,10 @@ function toRow(
   return {
     item: {
       nodeId: node.id,
+      ...("viewerLatestReviewRequest" in node && node.viewerLatestReviewRequest
+        ? { viewerReviewRequested: true }
+        : {}),
+      ...(viewerReviewDecision ? { viewerReviewDecision } : {}),
       ...toListItem({
         ...node,
         latestReviews: verdictReviewsOf(node),

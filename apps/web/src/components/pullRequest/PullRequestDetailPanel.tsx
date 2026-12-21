@@ -845,6 +845,10 @@ export function PullRequestDetailPanel({
     if (loadActivity) refreshActivityQuery();
     refreshNativeStack();
   };
+  const refreshAfterAction = () => {
+    refreshDetail();
+    onActed?.();
+  };
   const [refreshToken, setRefreshToken] = useState(0);
   const seenHeadKey = `${environmentId}:${pullRequestKey}`;
   const [storedSeenHead, setSeenHead] = useState<ReturnType<typeof seenPullRequestHead> | null>(
@@ -1857,10 +1861,7 @@ export function PullRequestDetailPanel({
                   preferAutoMerge={checksState !== null && checksState !== "passing"}
                   autoMergeArmed={!queue && stackAutoMerge && autoMergeArmed}
                   canCancelAutoMerge={stackAutoMerge && can("disable-auto-merge")}
-                  onActed={() => {
-                    refreshDetail();
-                    onActed?.();
-                  }}
+                  onActed={refreshAfterAction}
                 />
               ) : null}
               {viewerReview !== null ? (
@@ -1880,7 +1881,7 @@ export function PullRequestDetailPanel({
                   }
                   approvalAdvisory={approvalAdvisory}
                   onFinishReview={() => setOpenReviewRequest((count) => count + 1)}
-                  onApproved={refreshDetail}
+                  onApproved={refreshAfterAction}
                 />
               ) : null}
               <PullRequestPrimaryAction
@@ -2579,7 +2580,7 @@ export function PullRequestDetailPanel({
             actionPending={actionPending}
             onCommentAction={performCommentAction}
             onCommented={refreshDetail}
-            onReviewSubmitted={refreshDetail}
+            onReviewSubmitted={refreshAfterAction}
             openReviewRequest={openReviewRequest}
           />
         </div>

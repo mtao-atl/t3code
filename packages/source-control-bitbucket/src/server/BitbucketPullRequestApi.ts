@@ -162,6 +162,7 @@ const LIST_FIELDS = [
   "values.source.repository.full_name",
   "values.destination.branch.name",
 ].join(",");
+const REVIEW_FIELDS = `${LIST_FIELDS},values.participants.user.uuid,values.participants.state,values.participants.approved`;
 const MAX_LIST_PAGES = 10;
 const CONVERSATION_PAGE_SIZE = 50;
 const CONVERSATION_PAGES = 10;
@@ -512,13 +513,14 @@ export const make = Effect.gen(function* () {
 
   const listPage = (input: {
     readonly url: string;
+    readonly reviewerId: string | undefined;
     readonly limit: number;
     readonly page: number;
     readonly collected: ReadonlyArray<BitbucketPullRequest>;
   }): Effect.Effect<BitbucketPullRequestBatch, BitbucketPullRequestApiError> =>
     bitbucket.request({ method: "GET", url: input.url }).pipe(
       Effect.flatMap((response) => {
-        const decoded = decodePullRequestPageJson(response.body);
+        const decoded = decodePullRequestPageJson(response.body, input.reviewerId);
         if (!Result.isSuccess(decoded)) {
           return Effect.fail(
             new BitbucketPullRequestReadError({
@@ -857,10 +859,14 @@ export const make = Effect.gen(function* () {
           ...(input.cursor === undefined ? [] : [updatedBeforeFilter(input.cursor.updatedBefore)]),
           ...(input.cursor?.seenAt ?? []).map((number) => `id != ${number}`),
         ];
+        const reviewerId =
+          typeof input.reviewer === "object" ? input.reviewer.accountId : undefined;
+        const fields = reviewerId ? REVIEW_FIELDS : LIST_FIELDS;
         return listPage({
+          reviewerId,
           url: `${path}/pullrequests?${stateParams(input.state)
             .map((state) => `state=${state}`)
-            .join("&")}&pagelen=${pageSize}&sort=-updated_on&fields=${LIST_FIELDS}${
+            .join("&")}&pagelen=${pageSize}&sort=-updated_on&fields=${fields}${
             predicates.length === 0 ? "" : `&q=${encodeURIComponent(predicates.join(" AND "))}`
           }`,
           limit: input.limit,

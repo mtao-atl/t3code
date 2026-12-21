@@ -15,6 +15,7 @@ import type {
   PullRequestComment,
   PullRequestCommit,
   PullRequestMergeability,
+  PullRequestReviewDecision,
   PullRequestReviewThread,
   PullRequestReviewerCandidate,
   PullRequestState,
@@ -233,6 +234,7 @@ export interface BitbucketPullRequest {
   readonly reviewRequestLogins: ReadonlyArray<string>;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
   readonly reviewerIds: ReadonlyArray<string>;
+  readonly viewerReviewDecision?: PullRequestReviewDecision;
   readonly reviews: ReadonlyArray<PullRequestComment>;
 }
 
@@ -296,11 +298,24 @@ function toReviews(raw: typeof RawPullRequestSchema.Type): ReadonlyArray<PullReq
   });
 }
 
-function toPullRequest(raw: typeof RawPullRequestSchema.Type): BitbucketPullRequest {
+function toPullRequest(
+  raw: typeof RawPullRequestSchema.Type,
+  reviewerId?: string,
+): BitbucketPullRequest {
   const reviewers = (raw.reviewers ?? []).flatMap((reviewer) => {
     const actor = toActor(reviewer);
     return actor === null ? [] : [actor];
   });
+  const viewer = reviewerId
+    ? raw.participants?.find((participant) => participant.user?.uuid === reviewerId)
+    : undefined;
+  const state = trimmed(viewer?.state)?.toLowerCase().replaceAll("_", "-");
+  const viewerReviewDecision =
+    state === "changes-requested" || state === "approved"
+      ? state
+      : !state && viewer?.approved
+        ? "approved"
+        : undefined;
   return {
     number: raw.id,
     title: raw.title,
@@ -321,6 +336,7 @@ function toPullRequest(raw: typeof RawPullRequestSchema.Type): BitbucketPullRequ
     reviewRequestLogins: reviewers.map((reviewer) => reviewer.login),
     reviewers,
     reviewerIds: (raw.reviewers ?? []).flatMap((reviewer) => trimmed(reviewer.uuid) ?? []),
+    ...(viewerReviewDecision ? { viewerReviewDecision } : {}),
     reviews: toReviews(raw),
   };
 }
@@ -348,6 +364,7 @@ export interface BitbucketPage<A> {
 
 export function decodePullRequestPageJson(
   raw: string,
+  reviewerId?: string,
 ): Result.Result<BitbucketPage<BitbucketPullRequest>, DecodeFailure> {
   const decoded = decodePage(raw);
   if (!Result.isSuccess(decoded)) {
@@ -357,7 +374,7 @@ export function decodePullRequestPageJson(
   for (const entry of decoded.success.values) {
     const item = decodePullRequestEntry(entry);
     if (Exit.isSuccess(item)) {
-      items.push(toPullRequest(item.value));
+      items.push(toPullRequest(item.value, reviewerId));
     }
   }
   return Result.succeed({ items, next: trimmed(decoded.success.next) });

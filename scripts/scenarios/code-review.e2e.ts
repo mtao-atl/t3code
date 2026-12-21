@@ -114,12 +114,15 @@ test(
         if (tag === "pullRequests.submitReview" || tag === "pullRequests.runAction") {
           const writes = JSON.parse(sessionStorage.getItem("writes") ?? "[]");
           sessionStorage.setItem("writes", JSON.stringify([...writes, payload]));
-          return reply(
-            null,
-            payload.verdict === "approve" && payload.number === 18
-              ? "The head moved while approving."
-              : undefined,
-          );
+          if (payload.verdict === "approve" && payload.number === 17) {
+            window.addEventListener("release-approval", () => reply(null), { once: true });
+            return;
+          }
+          if (payload.verdict === "approve" && payload.number === 18)
+            return reply(null, "The head moved while approving.");
+          if (payload.verdict)
+            sessionStorage.setItem(payload.host + "#" + payload.number, payload.verdict);
+          return reply(null);
         }
         if (tag === "pullRequests.linkedThreads") return reply({ threads: [] });
         if (tag === "pullRequests.changeBreakdown") return reply(null);
@@ -150,6 +153,12 @@ test(
           const host = payload.host ?? "bitbucket.org";
           const bitbucket = host === "bitbucket.org";
           const provider = bitbucket ? "bitbucket" : "github";
+          const decision = (number: number) => {
+            const verdict = sessionStorage.getItem(host + "#" + number);
+            if (verdict === "approve" || (bitbucket && number === 17)) return "approved";
+            if (verdict === "request-changes" || number === 18) return "changes-requested";
+            return undefined;
+          };
           const entries = [
             "Handle stale sessions",
             "Keep search filters on reload",
@@ -181,7 +190,10 @@ test(
                 deletions: 11,
                 createdAt: date,
                 updatedAt: date,
+                viewer: "demo",
                 viewerReviewRequested: index < 3,
+                reviewDecision: "approved",
+                viewerReviewDecision: decision(index + 17),
                 labels: [],
               }) as const,
           );
@@ -339,6 +351,14 @@ test(
     await expect(checkboxes).toHaveCount(0);
     const demo = queue.getByRole("group", "example/demo");
     await expect(demo.getByRole("listitem")).toHaveCount(2);
+    await expect(demo.getByRole("button", /Handle stale sessions.*You approved/)).toBeVisible();
+    await expect(
+      demo.getByRole("button", /Keep search filters.*You requested changes/),
+    ).toBeVisible();
+    await expect(
+      queue.getByRole("button", /Update the release tooling.*Needs review/),
+    ).toBeVisible();
+    await expect(queue.getByText("· You approved")).toHaveCount(1);
     await expect(queue.getByRole("group", "example/tools").getByRole("listitem")).toHaveCount(1);
     await expect(queue.getByRole("button", /All checks have passed/)).toBeVisible();
     await expect(queue.getByRole("button", /Some checks haven't completed/)).toBeVisible();
@@ -398,6 +418,7 @@ test(
     await expect(screen.getByText("1 selected")).toHaveCount(0);
     await queue.getByRole("button", /GitHub Keep search filters/).tap();
     await expect(screen.getByText("GitHub Keep search filters on reload")).toBeVisible();
+    await expect(screen.getByText("· You requested changes")).toBeVisible();
     await expect(
       screen.getByText("Restore the saved filters when reopening search."),
     ).toBeVisible();
@@ -415,11 +436,25 @@ test(
     await expect(screen.getByText("2 selected")).toBeVisible();
     expect(await writes()).toEqual([]);
     await screen.getByRole("button", "Approve", { exact: true }).tap();
-    const approve = screen.getByRole("dialog", /Approve/);
+    const approve = screen.getByRole("dialog", "Approve (2)", { exact: true });
     await approve.getByRole("button", "Approve", { exact: true }).tap();
-    await expect(approve.getByText(/The head moved while approving/)).toBeVisible();
+    await expect(approve).toHaveCount(0);
+    await expect(screen.getByText("Approve · 0/2")).toBeVisible();
+    await expect(checkboxes).toHaveCount(0);
+    await app.screenshot("batch-in-progress");
+    await selectPRs.tap();
+    await markDemo.tap();
+    await expect(screen.getByRole("button", "Approve", { exact: true })).toBeDisabled();
+    await screen.getByRole("button", "Control Plane").tap();
+    await expect(queue).toHaveCount(0);
+    expect(await writes()).toHaveLength(1);
+    await browser.evaluate(() => window.dispatchEvent(new Event("release-approval")));
+    await expect(
+      screen.getByText(/example\/demo#18 · The head moved while approving/),
+    ).toBeVisible();
+    await expect(screen.getByText("Approve (2) · 1 failed")).toBeVisible();
     await app.screenshot("batch-partial-failure");
-    await approve.getByRole("button", "Done").tap();
+    await screen.getByRole("button", "Dismiss notification").tap();
     expect(await writes()).toMatchObject([
       {
         host: "github.com",
@@ -438,19 +473,21 @@ test(
         comments: [],
       },
     ]);
-    await hosts.tap();
-    await screen.getByRole("option", "Bitbucket").tap();
+    await screen.getByRole("button", "Toggle main sidebar").tap();
+    await screen.getByRole("button", "Code Review", { exact: true }).tap();
+    await expect(demo.getByRole("button", /Handle stale sessions/)).toBeVisible();
     await selectPRs.tap();
     await queue.getByRole("checkbox", "Select example/demo#18").tap();
     await queue.getByRole("checkbox", "Select example/tools#19").tap();
     await screen.getByRole("button", "Request changes", { exact: true }).tap();
-    const changes = screen.getByRole("dialog", /Request changes/);
+    const changes = screen.getByRole("dialog", "Request changes (2)", { exact: true });
     const sendChanges = changes.getByRole("button", "Request changes", { exact: true });
     await expect(sendChanges).toBeDisabled();
     await changes.getByRole("textbox").fill("Please add a regression test.");
     await app.screenshot("batch-request-changes");
     await sendChanges.tap();
     await expect(changes).toHaveCount(0);
+    await expect(queue.getByText("· You requested changes")).toHaveCount(2);
     expect((await writes()).slice(2)).toMatchObject([
       {
         host: "bitbucket.org",
@@ -470,7 +507,7 @@ test(
       },
     ]);
     const rebase = screen.getByRole("button", "Rebase onto main", { exact: true });
-    const confirmRebase = screen.getByRole("dialog", /Rebase onto main/);
+    const confirmRebase = screen.getByRole("dialog", /Rebase onto main \(\d+\)/);
     const submitRebase = confirmRebase.getByRole("button", "Rebase onto main", { exact: true });
     await expect(checkboxes).toHaveCount(0);
     await selectPRs.tap();
@@ -488,6 +525,7 @@ test(
     await app.screenshot("batch-rebase");
     await submitRebase.tap();
     await expect(confirmRebase).toHaveCount(0);
+    await expect(screen.getByText("Branch updated with the base branch")).toBeVisible();
     expect((await writes()).slice(4)).toMatchObject([
       {
         host: "bitbucket.org",
@@ -504,6 +542,14 @@ test(
         expectedHeadSha: "c".repeat(40),
       },
     ]);
+    await queue.getByRole("button", /Update the release tooling.*You requested changes/).tap();
+    await screen.getByRole("button", "Approve", { exact: true }).tap();
+    await screen.getByRole("button", "Confirm approve?", { exact: true }).tap();
+    await expect(screen.getByText("· You approved")).toBeVisible();
+    await screen.getByRole("button", "Code Review", { exact: true }).last().tap();
+    await expect(
+      queue.getByRole("button", /Update the release tooling.*You approved/),
+    ).toBeVisible();
     await queue.getByRole("button", /Handle stale sessions/).tap();
     await expect(screen.getByText("Retry the request with the current session.")).toBeVisible();
     const tabs = screen.getByRole("navigation", "Pull request tabs");
@@ -556,6 +602,7 @@ test(
     expect(await browser.evaluate(() => location.pathname)).toBe("/code-review");
     await screen.getByRole("button", "Code Review", { exact: true }).last().tap();
     await expect(demo.getByText("· Drafts ready")).toBeVisible();
+    await expect(demo.getByText("· You approved")).toBeVisible();
     await screen.getByRole("button", "1 draft").tap();
     await screen.getByRole("button", "Preview post (1)").tap();
     await expect(screen.getByText(comment)).toBeVisible();
@@ -618,6 +665,13 @@ test(
     await expect(reviews.getByRole("group", "example/tools").getByRole("link")).toHaveCount(1);
     await app.screenshot("reviews-by-repo");
     expect((await writes()).slice(6)).toMatchObject([
+      {
+        host: "bitbucket.org",
+        repository: "example/tools",
+        number: 19,
+        verdict: "approve",
+        expectedHeadSha: "b".repeat(40),
+      },
       {
         host: "bitbucket.org",
         repository: "example/demo",

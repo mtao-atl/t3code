@@ -91,6 +91,18 @@ fragment PullRequestRowPagesBase on PullRequest {
 # whole here and in the legacy variant, which has no `isMinimized`, and not split over fragments.
 fragment PullRequestRowPages on PullRequest {
   ...PullRequestRowPagesBase
+  # Both lists below are bounded. The viewer may be outside their first page.
+  viewerLatestReviewRequest @include(if: $reviewing) {
+    id
+  }
+  # A later comment doesn't revoke a verdict.
+  viewerReview: reviews(author: $viewer, states: [APPROVED, CHANGES_REQUESTED, DISMISSED], last: 1)
+    @include(if: $reviewing) {
+    nodes {
+      state
+      isMinimized
+    }
+  }
   latestReviews(first: 20) {
     nodes {
       state
@@ -143,12 +155,15 @@ fragment PullRequestRowDotCom on PullRequest {
 # EXCESSIVE_PAGINATION.
 query PullRequestSearch(
   $q: String!
+  $type: SearchType!
   $first: Int!
   $after: String
   $stats: Boolean!
+  $viewer: String!
+  $reviewing: Boolean!
   $brief: Boolean!
 ) {
-  search(query: $q, type: ISSUE, first: $first, after: $after) {
+  search(query: $q, type: $type, first: $first, after: $after) {
     pageInfo {
       hasNextPage
       endCursor
@@ -188,6 +203,8 @@ query PullRequestList(
   $first: Int!
   $after: String
   $stats: Boolean!
+  $viewer: String!
+  $reviewing: Boolean!
   $brief: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
@@ -239,12 +256,15 @@ query PullRequestListLegacy(
 
 query PullRequestSearchWithStacks(
   $q: String!
+  $type: SearchType!
   $first: Int!
   $after: String
   $stats: Boolean!
+  $viewer: String!
+  $reviewing: Boolean!
   $brief: Boolean!
 ) {
-  search(query: $q, type: ISSUE, first: $first, after: $after) {
+  search(query: $q, type: $type, first: $first, after: $after) {
     pageInfo {
       hasNextPage
       endCursor
@@ -259,8 +279,17 @@ query PullRequestSearchWithStacks(
 # A list for one point, not three. GitHub charges a hundredth for each page that a row may have, and
 # only a row that moved has new pages. Such a row is at the top, where `moved` brings them, for as
 # many rows as fit into the point.
-query PullRequestSearchMoved($q: String!, $first: Int!, $after: String, $brief: Boolean!) {
-  search(query: $q, type: ISSUE, first: $first, after: $after) {
+query PullRequestSearchMoved(
+  $q: String!
+  $type: SearchType!
+  $first: Int!
+  $movedFirst: Int!
+  $after: String
+  $viewer: String!
+  $reviewing: Boolean!
+  $brief: Boolean!
+) {
+  search(query: $q, type: $type, first: $first, after: $after) {
     pageInfo {
       hasNextPage
       endCursor
@@ -270,7 +299,7 @@ query PullRequestSearchMoved($q: String!, $first: Int!, $after: String, $brief: 
       ...PullRequestRowDotCom
     }
   }
-  moved: search(query: $q, type: ISSUE, first: 49, after: $after) {
+  moved: search(query: $q, type: $type, first: $movedFirst, after: $after) {
     nodes {
       ... on PullRequest {
         id

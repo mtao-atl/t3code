@@ -112,6 +112,7 @@ export interface ProviderChangeRequest {
   readonly reviewRequestLogins: ReadonlyArray<string>;
   /** Prefer an account match when this host's displayed logins are not unique. */
   readonly viewerReviewRequested?: boolean;
+  readonly viewerReviewDecision?: PullRequestReviewDecision | undefined;
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly reviewDecision?: PullRequestReviewDecision | null | undefined;
   readonly checksState?: PullRequestChecksState | null | undefined;

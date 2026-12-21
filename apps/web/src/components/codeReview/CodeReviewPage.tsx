@@ -187,17 +187,31 @@ function useReviewQueue(host: string) {
   };
 }
 
-function ReviewMeta({ entry, status }: { entry: ReviewEntry; status?: string }) {
+function ViewerDecision({ entry }: { entry: ReviewEntry }) {
+  const gt = useGT();
+  if (entry.viewerReviewDecision === "approved")
+    return <span className="truncate text-xs text-success-foreground">· {gt`You approved`}</span>;
+  if (entry.viewerReviewDecision === "changes-requested")
+    return (
+      <span className="truncate text-xs text-warning-foreground">
+        · {gt`You requested changes`}
+      </span>
+    );
+  return null;
+}
+
+function ReviewMeta({ entry, status }: { entry: ReviewEntry; status?: string | null }) {
   const { Icon } = getSourceControlPresentationForKind(entry.provider);
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-      {!status && (
+    <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+      {status === undefined && (
         <>
           <Icon className="size-3.5 shrink-0" />
           <span className="truncate">{entry.repository}</span>
         </>
       )}
       <span>#{entry.number}</span>
+      {status !== undefined && <ViewerDecision entry={entry} />}
       {status && <span className="shrink-0 text-foreground/80">· {status}</span>}
       {entry.author && (
         <span className="max-w-40 truncate @max-lg/review:hidden">
@@ -265,6 +279,7 @@ function ReviewDetail({
           <ArrowLeftIcon />
           {gt`Code Review`}
         </Button>
+        <ViewerDecision entry={entry} />
         <div
           data-workspace-titlebar-controls
           className="ms-auto flex min-w-0 items-center gap-2 [-webkit-app-region:no-drag]"
@@ -561,7 +576,10 @@ function ReviewRepository({
                   <span dir="auto" className="w-full truncate text-sm font-medium hover:underline">
                     {entry.title}
                   </span>
-                  <ReviewMeta entry={entry} status={status} />
+                  <ReviewMeta
+                    entry={entry}
+                    status={run || !entry.viewerReviewDecision ? status : null}
+                  />
                 </button>
                 <span className="flex gap-1 text-xs tabular-nums @max-xl/review:hidden">
                   {(entry.additions > 0 || entry.deletions > 0) && (
@@ -617,7 +635,11 @@ export function CodeReviewPage({ initialReview }: { initialReview?: ReviewEntry 
   const [selection, select] = useState<{ entry: ReviewEntry; showReview: boolean } | null>(
     initialReview ? { entry: initialReview, showReview: true } : null,
   );
-  const selected = selection?.entry;
+  const queue = useReviewQueue(host);
+  const selected = selection
+    ? (queue.entries.find((entry) => reviewKey(entry) === reviewKey(selection.entry)) ??
+      selection.entry)
+    : undefined;
   const [text, setText] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [checked, setChecked] = useState<ReadonlySet<string> | null>(null);
@@ -639,7 +661,6 @@ export function CodeReviewPage({ initialReview }: { initialReview?: ReviewEntry 
     );
   }, [selecting]);
   const [instructions] = useReviewInstructions();
-  const queue = useReviewQueue(host);
   const { runFor, statusFor, start, stop } = useReviewRuns(selected ? [selected] : queue.entries);
   const filter = text.trim().toLocaleLowerCase();
   const rows = (selected ? [] : queue.entries)
@@ -704,7 +725,7 @@ export function CodeReviewPage({ initialReview }: { initialReview?: ReviewEntry 
       {...workspaceAreaProps("code-review", 1)}
       className="@container/review h-dvh min-h-0 overflow-hidden"
     >
-      {selected ? (
+      {selected && selection ? (
         <ReviewDetail
           key={reviewKey(selected)}
           entry={selected}

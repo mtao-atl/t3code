@@ -34,6 +34,13 @@ it.effect("asks only for the signed-in reviewer's rows before limiting each page
                       title: "Update docs",
                       state: "OPEN",
                       reviewers: [{ nickname: "bilal", uuid }],
+                      participants: [
+                        { user: { nickname: "bilal", uuid: "{other}" }, state: "approved" },
+                        {
+                          user: { uuid: "{mine}" },
+                          ...(id === 2 ? { approved: true } : { state: "changes_requested" }),
+                        },
+                      ],
                       created_on: "2026-10-10T00:00:00Z",
                       updated_on: "2026-10-11T00:00:00Z",
                       source: { branch: { name: "feat" } },
@@ -73,6 +80,7 @@ it.effect("asks only for the signed-in reviewer's rows before limiting each page
     assert.isTrue(first.truncated);
     assert.deepStrictEqual(first.items[0]?.reviewRequestLogins, ["bilal"]);
     assert.isTrue(first.items[0]?.viewerReviewRequested);
+    assert.strictEqual(first.items[0]?.viewerReviewDecision, "approved");
     const second = yield* provider.listChangeRequests({
       ...input,
       cursor: { updatedBefore: "2026-10-11T00:00:00.000Z", delivered: 1, seenAt: [2] },
@@ -82,17 +90,23 @@ it.effect("asks only for the signed-in reviewer's rows before limiting each page
       [3],
     );
     assert.isFalse(second.truncated);
+    assert.strictEqual(second.items[0]?.viewerReviewDecision, "changes-requested");
     for (const params of requests) {
       assert.strictEqual(params.get("pagelen"), "10");
       assert.include(params.get("q"), 'reviewers.uuid = "{mine}"');
       assert.include(params.get("q"), 'title ~ "docs"');
       assert.include(params.get("fields"), "next");
       assert.include(params.get("fields"), "values.reviewers.nickname");
+      assert.include(params.get("fields"), "values.participants.user.uuid");
+      assert.include(params.get("fields"), "values.participants.state");
+      assert.include(params.get("fields"), "values.participants.approved");
       assert.notInclude(params.get("fields"), "description");
     }
     const all = yield* provider.listChangeRequests({ ...input, involvement: "all" });
     assert.strictEqual(all.items[0]?.number, 1);
     assert.isFalse(all.items[0]?.viewerReviewRequested);
+    assert.isUndefined(all.items[0]?.viewerReviewDecision);
+    assert.notInclude(requests.at(-1)?.get("fields"), "participants");
     yield* provider.listChangeRequests({ ...input, viewerAccountId: undefined, viewer: 'bot"one' });
     assert.include(requests.at(-1)?.get("q"), 'reviewers.nickname = "bot\\"one"');
   }),

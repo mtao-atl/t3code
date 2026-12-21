@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   allowedPullRequestUpdateMethods,
@@ -50,6 +50,7 @@ const hostIcons = {
 type HostAction = keyof typeof hostIcons;
 type Selection = { entry: ReviewEntry; run: ReviewRun | undefined };
 type Confirmation = { action: HostAction; entries: ReviewEntry[] };
+const pendingWrites = Atom.make<ReadonlyMap<Confirmation, number>>(new Map()).pipe(Atom.keepAlive);
 
 function allowsAction(entry: ReviewEntry, pr: PullRequestDetail, action: HostAction) {
   if (
@@ -104,6 +105,9 @@ export function ReviewBatchActions({
   const m = useMessages();
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [busy, setBusy] = useState(false);
+  const pending = useAtomValue(pendingWrites);
+  const inFlight = new Set([...pending.keys()].flatMap(({ entries }) => entries.map(reviewKey)));
+  const writing = rows.some(({ entry }) => inFlight.has(reviewKey(entry)));
   const runnable = rows.flatMap(({ entry, run }) =>
     !run || run.status === "failed" || run.status === "stopped"
       ? [{ entry, execute: () => start(entry) }]
@@ -142,6 +146,16 @@ export function ReviewBatchActions({
   }
   return (
     <>
+      {[...pending].map(([batch, completed]) => (
+        <div
+          key={reviewKey(batch.entries[0]!)}
+          role="status"
+          className="flex items-center gap-2 py-2 text-xs text-muted-foreground tabular-nums"
+        >
+          <Spinner size="sm" />
+          {labels[batch.action]} · {completed}/{batch.entries.length}
+        </div>
+      ))}
       {busy && !rows.length && (
         <div
           role="status"
@@ -192,7 +206,7 @@ export function ReviewBatchActions({
                 <ReviewActionButton
                   key={action}
                   label={labels[action]}
-                  disabled={busy}
+                  disabled={busy || writing}
                   onClick={() => setConfirmation({ action, entries: rows.map((row) => row.entry) })}
                 >
                   <Icon
@@ -209,10 +223,11 @@ export function ReviewBatchActions({
           {...confirmation}
           label={labels[confirmation.action]}
           close={() => setConfirmation(null)}
-          onActed={() => {
+          onConfirm={() => {
             clear();
-            onActed();
+            setConfirmation(null);
           }}
+          onActed={onActed}
         />
       )}
     </>
@@ -224,13 +239,18 @@ function ConfirmBatch({
   entries,
   label,
   close,
+  onConfirm,
   onActed,
-}: Confirmation & { label: string; close: () => void; onActed: () => void }) {
+}: Confirmation & {
+  label: string;
+  close: () => void;
+  onConfirm: () => void;
+  onActed: () => void;
+}) {
   const gt = useGT();
   const m = useMessages();
   const [body, setBody] = useState("");
-  const [pending, setPending] = useState(false);
-  const [outcomes, setOutcomes] = useState<(string | null)[] | null>(null);
+  const setPending = useAtomSet(pendingWrites);
   const submit = useAtomCommand(pullRequestEnvironment.submitReview, { reportFailure: false });
   const runAction = useAtomCommand(pullRequestEnvironment.runAction, { reportFailure: false });
   // Load permissions and the commit to confirm only after a host action is chosen.
@@ -267,8 +287,12 @@ function ConfirmBatch({
     targets.every((target) => target.sha && !target.loading) &&
     (action !== "request-changes" || !!body.trim());
   async function confirm() {
-    if (!ready || pending || outcomes) return;
-    setPending(true);
+    if (!ready) return;
+    const batch = { action, entries };
+    setPending((current) => new Map(current).set(batch, 0));
+    onConfirm();
+    const title = `${label} (${entries.length})`;
+    let completed = 0;
     const results = await Promise.all(
       targets.map(async ({ entry, reference, sha }) => {
         const input = { ...reference, expectedHeadSha: sha };
@@ -287,18 +311,32 @@ function ConfirmBatch({
                 environmentId,
                 input: { ...input, verdict: action, body: body.trim(), comments: [] },
               });
-        return result._tag === "Failure"
-          ? readableFailure(
-              thrownErrorMessage(squashAtomCommandFailure(result), m),
-              gt`An error occurred.`,
-            )
-          : null;
+        completed += 1;
+        if (completed < entries.length)
+          setPending((current) => new Map(current).set(batch, completed));
+        if (result._tag === "Success") return null;
+        const error = readableFailure(
+          thrownErrorMessage(squashAtomCommandFailure(result), m),
+          gt`An error occurred.`,
+        );
+        return `${entry.repository}#${entry.number} · ${error}`;
       }),
     );
-    setPending(false);
+    setPending((current) => {
+      const next = new Map(current);
+      next.delete(batch);
+      return next;
+    });
     onActed();
-    if (results.some(Boolean)) setOutcomes(results);
-    else {
+    const failures = results.filter(Boolean);
+    if (failures.length) {
+      toastManager.add({
+        type: "error",
+        title: `${title} · ${gt`${{ count: failures.length }} failed`}`,
+        description: failures.join("\n"),
+        timeout: 0,
+      });
+    } else {
       toastManager.add({
         type: "success",
         title:
@@ -308,17 +346,16 @@ function ConfirmBatch({
               ? gt`Branch updated with the base branch`
               : gt`Review submitted`,
       });
-      close();
     }
   }
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !pending) close();
+        if (!open) close();
       }}
     >
-      <DialogPopup showCloseButton={!pending}>
+      <DialogPopup>
         <DialogHeader>
           <DialogTitle>
             {label} ({entries.length})
@@ -333,7 +370,7 @@ function ConfirmBatch({
         </DialogHeader>
         <DialogPanel>
           <ul className="divide-y text-sm">
-            {targets.map(({ entry, loading, sha, error, advisory }, index) => (
+            {targets.map(({ entry, loading, sha, error, advisory }) => (
               <li key={reviewKey(entry)} className="space-y-1 py-2">
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <span className="min-w-0 truncate">
@@ -343,15 +380,7 @@ function ConfirmBatch({
                   {loading ? <Spinner size="sm" /> : <code>{sha?.slice(0, 12)}</code>}
                 </div>
                 <p className="wrap-anywhere">{entry.title}</p>
-                {outcomes ? (
-                  <p
-                    className={
-                      outcomes[index] ? "text-destructive-foreground" : "text-success-foreground"
-                    }
-                  >
-                    {outcomes[index] ?? gt`Done`}
-                  </p>
-                ) : !sha && !loading ? (
+                {!sha && !loading ? (
                   <p role="alert" className="text-xs text-destructive-foreground">
                     {error ??
                       (action === "update-branch"
@@ -366,13 +395,12 @@ function ConfirmBatch({
               </li>
             ))}
           </ul>
-          {action === "request-changes" && !outcomes && (
+          {action === "request-changes" && (
             <label className="mt-3 flex flex-col gap-2 text-sm font-medium">
               {gt`Reason for requesting changes on every selected pull request`}
               <Textarea
                 value={body}
                 required
-                disabled={pending}
                 maxLength={65536}
                 onChange={(event) => setBody(event.currentTarget.value)}
               />
@@ -380,19 +408,16 @@ function ConfirmBatch({
           )}
         </DialogPanel>
         <DialogFooter>
-          <Button variant="outline" disabled={pending} onClick={close}>
-            {outcomes ? gt`Done` : gt`Cancel`}
+          <Button variant="outline" onClick={close}>
+            {gt`Cancel`}
           </Button>
-          {!outcomes && (
-            <Button
-              variant={action === "close" ? "destructive" : "default"}
-              disabled={!ready || pending}
-              onClick={() => void confirm()}
-            >
-              {pending && <Spinner />}
-              {label}
-            </Button>
-          )}
+          <Button
+            variant={action === "close" ? "destructive" : "default"}
+            disabled={!ready}
+            onClick={() => void confirm()}
+          >
+            {label}
+          </Button>
         </DialogFooter>
       </DialogPopup>
     </Dialog>
