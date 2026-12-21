@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
@@ -10,7 +11,7 @@ import { useState } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";
 import { cn } from "../lib/utils";
-import { formatElapsedDurationLabel, formatRelativeTimeLabel } from "../timestampFormat";
+import { formatElapsedDurationLabel } from "../timestampFormat";
 import type { Thread } from "../types";
 import { ThreadSubagentsPanel } from "./chat/ThreadSubagentsPanel";
 import { EnvironmentSubagentAvatar } from "./chat/V2LifecycleRow";
@@ -178,7 +179,7 @@ function SideChatRow({
     >
       {live
         ? formatElapsedDurationLabel(timestamp, now, m)
-        : formatRelativeTimeLabel(timestamp, now, m)}
+        : formatRelativeTimeLabel(timestamp, m, now)}
     </time>
   );
   return (

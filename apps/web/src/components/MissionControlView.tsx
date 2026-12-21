@@ -1,5 +1,6 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { parseThreadKey } from "@t3tools/client-runtime/state/entities";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -35,7 +36,7 @@ import { registerCommands } from "../shortcuts/dispatcher";
 import { useEnvironments } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { formatElapsedDurationLabel, formatRelativeTimeLabel } from "../timestampFormat";
+import { formatElapsedDurationLabel } from "../timestampFormat";
 import type { Project, Thread } from "../types";
 import { MissionAvatar, missionTeamAgents } from "./MissionControlTeam";
 import { MissionSideChats, type MissionPanel } from "./MissionControlThreadPane";
@@ -476,7 +477,7 @@ function ThreadRow({
           >
             {live
               ? formatElapsedDurationLabel(timestamp, now, m)
-              : formatRelativeTimeLabel(timestamp, now, m)}
+              : formatRelativeTimeLabel(timestamp, m, now)}
           </time>
         )}
       </div>

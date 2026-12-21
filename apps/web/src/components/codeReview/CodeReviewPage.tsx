@@ -23,14 +23,13 @@ import {
 import { useState } from "react";
 
 import { isElectron } from "~/env";
-import { useNowMinute } from "~/hooks/useNowMinute";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { pullRequestEnvironment, usePullRequestHostList } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { RelativeTime } from "../RelativeTime";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { usePullRequestScope } from "../pullRequest/usePullRequestListView";
@@ -169,8 +168,6 @@ function reviewStage(
 }
 
 function ReviewMeta({ entry }: { entry: ReviewEntry }) {
-  const m = useMessages();
-  const now = Date.parse(`${useNowMinute()}:00Z`);
   const { Icon } = getSourceControlPresentationForKind(entry.provider);
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -183,7 +180,7 @@ function ReviewMeta({ entry }: { entry: ReviewEntry }) {
         </span>
       )}
       <time className="shrink-0" dateTime={entry.updatedAt}>
-        · {formatRelativeTimeLabel(entry.updatedAt, now, m)}
+        · <RelativeTime timestamp={entry.updatedAt} />
       </time>
     </span>
   );
