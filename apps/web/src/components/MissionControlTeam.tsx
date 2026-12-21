@@ -324,28 +324,39 @@ export function MissionThreadList({
   const [matchesOpen, setMatchesOpen] = useState(allSectionsOpen);
   const expanded = search ? matchesOpen : listOpen;
   const setExpanded = search ? setMatchesOpen : setListOpen;
-  const withSummary = useMissionSummaries(items, [], []);
   const listed = new Map(items.map(({ thread }) => [missionThreadKey(thread), thread]));
-  const sections = (
+  const grouped = (
     [
       { id: "working", title: gt`Working` },
       { id: "recent", title: gt`Recently completed` },
       { id: "older", title: gt`Older threads` },
     ] as const
-  )
-    .map(({ id, title }) => ({
+  ).map(({ id, title }) => ({
+    id,
+    title,
+    rows: groups[id].filter(({ thread }) => listed.has(missionThreadKey(thread))),
+  }));
+  const withSummary = useMissionSummaries(
+    search ? items : grouped.flatMap(({ id, rows }) => (expanded[id] ? rows : [])),
+    [],
+    [],
+  );
+  const sections = grouped
+    .map(({ id, title, rows }) => ({
       id,
       title,
-      rows: groups[id]
-        .filter(({ thread }) => listed.has(missionThreadKey(thread)))
-        .map(withSummary)
-        .filter(
-          ({ thread, summary }) =>
-            !search ||
-            [thread.title, formatModelSlugName(thread.modelSelection.model), summary].some((text) =>
-              text?.toLocaleLowerCase().includes(search),
-            ),
-        ),
+      rows:
+        !expanded[id] && !search
+          ? rows
+          : rows
+              .map(withSummary)
+              .filter(
+                ({ thread, summary }) =>
+                  !search ||
+                  [thread.title, formatModelSlugName(thread.modelSelection.model), summary].some(
+                    (text) => text?.toLocaleLowerCase().includes(search),
+                  ),
+              ),
     }))
     .filter((section) => section.rows.length);
   return (

@@ -6,7 +6,12 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  arrayElementsEqual,
+  parseThreadKey,
+  projectKey,
+  threadKey,
+} from "@t3tools/client-runtime/state/entities";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -37,14 +42,10 @@ import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useNowMinute } from "../hooks/useNowMinute";
-import {
-  useProjects,
-  useQuietThreadProjection,
-  useQuietThreadShells,
-  useServerConfigs,
-} from "../state/entities";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../state/entities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { environmentQueryDataAtom } from "../state/query";
+import { environmentThreadDetails, environmentThreadShells } from "../state/threads";
 import type { Project, Thread } from "../types";
 import { useUiStateStore, type UiThreadState } from "../uiStateStore";
 import { resolveThreadLastVisitedAt } from "./Sidebar.logic";
@@ -56,6 +57,7 @@ export interface MissionControlItem {
   readonly completed: boolean;
   readonly unread: boolean;
   readonly timestamp: string;
+  readonly timestampMs: number;
   readonly summary: string | null;
 }
 
@@ -71,7 +73,7 @@ const priority: Partial<Record<ThreadListStatus, number>> = {
 };
 
 function newestFirst(a: MissionControlItem, b: MissionControlItem) {
-  return Date.parse(b.timestamp) - Date.parse(a.timestamp);
+  return b.timestampMs - a.timestampMs;
 }
 
 export const missionThreadKey = (thread: Thread) =>
@@ -136,7 +138,9 @@ function groupThreads(
     const completed = (run?.status ?? agentStatus) === "completed";
     const summary = agent?.result || agent?.progress || null;
     const since = toServerClock(thread.environmentId, now) - 86_400_000;
-    const recentRun = completedAt && Date.parse(completedAt) > since;
+    const timestampMs = Date.parse(timestamp);
+    const recentRun =
+      completedAt && (completedAt === timestamp ? timestampMs : Date.parse(completedAt)) > since;
     let unread = false;
     if (completed && status === "ready" && completedAt) {
       const lastVisitedAt = resolveThreadLastVisitedAt(
@@ -151,7 +155,7 @@ function groupThreads(
             Math.min(Date.parse(completedAt), Date.parse(thread.updatedAt));
     }
     if (unread && thread.lineage.sideChat) unreadSideChats++;
-    const item = { thread, project, timestamp, status, completed, unread, summary };
+    const item = { thread, project, timestamp, timestampMs, status, completed, unread, summary };
     const retiredFailure =
       (status === "failed" || status === "limited") &&
       (thread.settledOverride === "settled" || (completedAt && !recentRun));
@@ -228,11 +232,10 @@ const runExcerptsAtom = Atom.family((key: string) => {
 });
 
 function familyThreads(
-  parent: Thread,
+  key: string,
   directChildren: ReadonlyMap<string, Thread[]>,
-  rolledBackOnlyChildThreadIds?: ReadonlySet<ThreadId>,
+  rolledBack?: { environmentId: EnvironmentId; ids: ReadonlySet<ThreadId> },
 ) {
-  const key = missionThreadKey(parent);
   const direct = directChildren.get(key);
   if (!direct) return [];
   // Nested agents have no top-level row of their own. Keep them with their listed ancestor.
@@ -243,8 +246,7 @@ function familyThreads(
     const childKey = missionThreadKey(child);
     if (seen.has(childKey)) continue;
     seen.add(childKey);
-    if (child.environmentId === parent.environmentId && rolledBackOnlyChildThreadIds?.has(child.id))
-      continue;
+    if (rolledBack?.environmentId === child.environmentId && rolledBack.ids.has(child.id)) continue;
     children.push(child);
     const descendants = directChildren.get(childKey);
     if (descendants) queue.push(...descendants);
@@ -252,27 +254,49 @@ function familyThreads(
   return children;
 }
 
+const missionChildrenAtom = Atom.make((get) =>
+  indexMissionChildren(get(environmentThreadShells.quietThreadShellsAtom)),
+);
+
+// Keep unrelated thread updates from invalidating the open chat's side pane.
+const missionFamilyAtom = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  const agents = Atom.make((get) =>
+    partitionProjectionSubagents(get(environmentThreadDetails.quietThreadAtom(ref))?.projection),
+  );
+  const family = Atom.make((get) => {
+    const index = get(missionChildrenAtom);
+    if (!index.has(key)) return undefined;
+    const { eligible, rolledBackOnlyChildThreadIds } = get(agents);
+    const children = familyThreads(key, index, {
+      environmentId: ref.environmentId,
+      ids: rolledBackOnlyChildThreadIds,
+    });
+    return { children, eligible };
+  });
+  return Atom.withEquality(
+    family,
+    (a, b) =>
+      a === b ||
+      (!!a &&
+        !!b &&
+        arrayElementsEqual(a.children, b.children) &&
+        arrayElementsEqual(a.eligible, b.eligible)),
+  );
+});
+
 export function useMissionThreadGroups(parent: Thread) {
   const now = Date.parse(`${useNowMinute()}:00Z`);
-  const threads = useQuietThreadShells();
+  const family = useAtomValue(missionFamilyAtom(missionThreadKey(parent)));
   const projects = useProjects();
   const localVisits = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const projection = useQuietThreadProjection({
-    environmentId: parent.environmentId,
-    threadId: parent.id,
-  })?.projection;
-  const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(projection);
+  if (!family?.children.length) return undefined;
+  const { children, eligible } = family;
   const nativeChildren = new Map<string, OrchestrationV2Subagent>();
   for (const [threadId, agent] of selectLatestSubagentsByChildThread(eligible)) {
     if (agent.origin === "provider_native")
       nativeChildren.set(threadKey({ environmentId: parent.environmentId, threadId }), agent);
   }
-  const children = familyThreads(
-    parent,
-    indexMissionChildren(threads),
-    rolledBackOnlyChildThreadIds,
-  );
-  if (!children.length) return undefined;
   const byProject = new Map(
     projects.map((p) => [projectKey({ environmentId: p.environmentId, projectId: p.id }), p]),
   );
@@ -298,12 +322,12 @@ export function useMissionControlData(input: {
   const visible = filteredProject
     ? parents.filter((thread) => byProject.get(projectKey(thread)) === filteredProject)
     : parents;
-  const directChildren = indexMissionChildren(threads);
+  const directChildren = useAtomValue(missionChildrenAtom);
   const childrenByParent = new Map<string, MissionGroups>();
   const parentActivity = new Map<string, "working" | "recent">();
   for (const parent of visible) {
     const key = missionThreadKey(parent);
-    const children = familyThreads(parent, directChildren);
+    const children = familyThreads(key, directChildren);
     if (!children.length) continue;
     const family = groupThreads(children, byProject, now, { localVisits });
     childrenByParent.set(key, family);

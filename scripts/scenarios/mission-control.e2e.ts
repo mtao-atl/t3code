@@ -507,5 +507,37 @@ test(
     await expect(related).toHaveCount(0);
     await browser.keyboard.press("Escape");
     await expect(inbox).toBeVisible();
+
+    // A large family exposes search. It must still include rows in collapsed groups.
+    await runPromise(
+      Effect.gen(function* () {
+        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        for (let index = 1; index <= 6; index++) {
+          yield* client["orchestration.dispatchCommand"]({
+            type: "thread.fork",
+            commandId: CommandId.make("scenario:mission:side:" + index),
+            sourceThreadId: ThreadId.make(parent.threadId),
+            targetThreadId: ThreadId.make("scenario:mission:side:" + index),
+            sourcePoint: { type: "latest_stable" },
+            sideChat: true,
+            title: "Layout check " + index,
+            createdBy: "user",
+            creationSource: "web",
+          });
+        }
+      }).pipe(Effect.scoped),
+    );
+    await screen.getByRole("link", "Review sidebar", { exact: false }).tap();
+    await sideChatsToggle.tap();
+    const olderGroup = sideList.getByRole("button", /^Older threads\s*7$/);
+    await olderGroup.tap();
+    await expect(sideList.getByRole("listitem")).toHaveCount(0);
+    const sideSearch = sideList.getByRole("searchbox", "Search");
+    await sideSearch.fill("Layout check 4");
+    await expect(sideList.getByRole("listitem")).toHaveCount(1);
+    await expect(sideList.getByText("Layout check 4")).toBeVisible();
+    await sideSearch.fill("");
+    await expect(olderGroup).toHaveAttribute("aria-expanded", "false");
+    await expect(sideList.getByRole("listitem")).toHaveCount(0);
   },
 );
