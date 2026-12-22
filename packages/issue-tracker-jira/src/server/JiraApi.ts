@@ -67,18 +67,23 @@ const IssueProject = Schema.Struct({
 const Issue = Schema.Struct({
   id: Schema.String,
   key: Schema.String,
-  fields: Schema.Struct({
-    summary: Schema.String,
-    status: Status,
-    project: Schema.optional(IssueProject),
-    reporter: Schema.optional(Schema.NullOr(User)),
-    assignee: Schema.optional(Schema.NullOr(User)),
-    labels: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
-    created: Schema.String,
-    updated: Schema.String,
-    resolutiondate: Schema.optional(Schema.NullOr(Schema.String)),
-    description: Schema.optional(Schema.Unknown),
-  }),
+  names: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  fields: Schema.StructWithRest(
+    Schema.Struct({
+      summary: Schema.String,
+      priority: Schema.optional(Schema.NullOr(Schema.Struct({ name: Schema.String }))),
+      status: Status,
+      project: Schema.optional(IssueProject),
+      reporter: Schema.optional(Schema.NullOr(User)),
+      assignee: Schema.optional(Schema.NullOr(User)),
+      labels: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+      created: Schema.String,
+      updated: Schema.String,
+      resolutiondate: Schema.optional(Schema.NullOr(Schema.String)),
+      description: Schema.optional(Schema.Unknown),
+    }),
+    [Schema.Record(Schema.String, Schema.Unknown)],
+  ),
   transitions: Schema.optional(Schema.Array(Transition)),
   changelog: Schema.optional(Schema.Struct({ histories: Schema.Array(History) })),
 });
@@ -96,6 +101,7 @@ export type JiraComment = typeof Comment.Type;
 
 const ISSUE_FIELDS = [
   "summary",
+  "priority",
   "status",
   "project",
   "reporter",
@@ -194,7 +200,10 @@ export class JiraApi extends Context.Service<
       IssueTrackerError
     >;
     /** With the description, the transitions the account may make, and the change history. */
-    readonly getIssue: (key: string) => Effect.Effect<JiraIssue, IssueTrackerError>;
+    readonly getIssue: (
+      key: string,
+      withFields?: boolean,
+    ) => Effect.Effect<JiraIssue, IssueTrackerError>;
     /** Newest first, `startAt` counting from the newest. */
     readonly getComments: (input: {
       readonly key: string;
@@ -403,13 +412,14 @@ export const make = Effect.gen(function* () {
       Effect.map((page) => ({ issues: page.issues, nextPageToken: page.nextPageToken ?? null })),
     );
 
-  const getIssue: JiraApi["Service"]["getIssue"] = (key) =>
+  const getIssue: JiraApi["Service"]["getIssue"] = (key, withFields = false) =>
     send("getIssue", Issue, {
       method: "GET",
       path: `/rest/api/3/issue/${encodeURIComponent(key)}`,
       query: {
-        fields: [...ISSUE_FIELDS, "description"].join(","),
-        expand: "transitions,changelog",
+        // Only an opened ticket needs site-specific fields. Comments are paged separately.
+        fields: withFields ? "*all,-comment,-worklog" : [...ISSUE_FIELDS, "description"].join(","),
+        expand: withFields ? "transitions,changelog,names" : "transitions,changelog",
       },
     });
 

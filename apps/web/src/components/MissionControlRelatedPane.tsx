@@ -9,10 +9,12 @@ const MIN_CHAT_WIDTH = 360;
 
 export function MissionControlRelatedPane({
   inlineWidth,
+  storageKey = "t3code:mission-related-width",
   label,
   children,
 }: {
   inlineWidth: number | undefined;
+  storageKey?: string;
   label: string;
   children: ReactNode;
 }) {
@@ -20,7 +22,7 @@ export function MissionControlRelatedPane({
   const wide = inlineWidth !== undefined;
   const maxWidth = wide ? inlineWidth - MIN_CHAT_WIDTH : MIN_CHAT_WIDTH;
   const { width, setWidth, handlers } = useResizableWidth({
-    storageKey: "t3code:mission-related-width",
+    storageKey,
     defaultWidth: wide ? Math.min(512, Math.round(inlineWidth * 0.34)) : MIN_CHAT_WIDTH,
     minWidth: MIN_CHAT_WIDTH,
     maxWidth,

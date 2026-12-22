@@ -555,7 +555,7 @@ it("Escape returns to Control Plane without interrupting, and Stop still interru
   const runningRun = { ...history.runs[0]!, status: "running" as const, completedAt: null };
   const thread = { ...history, runs: [runningRun] };
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
-  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
   await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
 
   await userEvent.click(page.getByTestId("composer-editor"));
@@ -566,11 +566,11 @@ it("Escape returns to Control Plane without interrupting, and Stop still interru
   );
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByRole("heading", { name: "Control Plane" })).toBeVisible();
-  expect(router.state.location.pathname).toBe("/mission-control");
+  expect(app.router.state.location.pathname).toBe("/mission-control");
   expect(dispatchedCommands()).not.toContainEqual(
     expect.objectContaining({ type: expect.stringMatching(/^(thread\.stop|run\.interrupt)$/) }),
   );
-  await router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` });
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` });
   await page.getByRole("button", { name: "Stop generation" }).click();
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(

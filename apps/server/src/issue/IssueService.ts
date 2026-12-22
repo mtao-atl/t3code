@@ -508,10 +508,20 @@ const make = Effect.gen(function* () {
     // Worktrees of one repository are separate projects, and every repository of an Azure
     // DevOps project shares its work items; read each scope once.
     const scopes = new Map<string, SupportedProject>();
+    const additionalProjects = new Map<
+      string,
+      Array<{ projectId: ProjectId; projectTitle: string }>
+    >();
     for (const project of supported) {
       if (host !== undefined && project.host !== host) continue;
       const key = listCursorKey(project);
-      if (!scopes.has(key)) scopes.set(key, project);
+      const first = scopes.get(key);
+      if (!first) scopes.set(key, project);
+      else if (first.project.id !== project.project.id && first.tracker === project.tracker) {
+        const alternatives = additionalProjects.get(key) ?? [];
+        alternatives.push({ projectId: project.project.id, projectTitle: project.project.title });
+        additionalProjects.set(key, alternatives);
+      }
     }
     const continuing = input.cursors;
     const viewers = new Map<string, string>();
@@ -675,12 +685,16 @@ const make = Effect.gen(function* () {
       entries: merged.rows,
       errors,
       nextCursors,
-      scopes: [...scopes.values()].map((project) => ({
-        projectId: project.project.id,
-        tracker: project.tracker,
-        host: project.host,
-        scope: project.scope,
-      })),
+      scopes: [...scopes].map(([key, project]) => {
+        const others = additionalProjects.get(key);
+        return {
+          projectId: project.project.id,
+          tracker: project.tracker,
+          host: project.host,
+          scope: project.scope,
+          ...(others ? { additionalProjects: others } : {}),
+        };
+      }),
       ...(merged.ended.length === 0
         ? {}
         : {

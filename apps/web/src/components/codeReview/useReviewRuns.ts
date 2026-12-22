@@ -1,5 +1,5 @@
 import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import { REVIEW_SESSION_PREFIX } from "@t3tools/client-runtime/state/threads";
 import {
@@ -15,10 +15,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   PullRequestListEntry,
   ThreadId,
-  clampManagedRuntimeMode,
 } from "@t3tools/contracts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import type * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
@@ -28,19 +25,13 @@ import { useContext } from "react";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { newMessageId, randomUUID } from "~/lib/utils";
-import {
-  providerInstanceEntriesFor,
-  resolveProjectDefaultProviderModelSelection,
-} from "~/providerInstances";
 import { orchestrationEnvironment } from "~/state/orchestration";
-import { environmentProjects } from "~/state/projects";
 import { formatEnvironmentQueryError } from "~/state/query";
-import { serverEnvironment } from "~/state/server";
 import { environmentThreadShells, threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { DEFAULT_INTERACTION_MODE } from "~/types";
 import { isReviewPosted } from "./ReviewDrafts";
-import { resolveCompatibleRuntimeMode } from "../chat/runtimeModeConfig";
+import { workspaceAgentModel } from "../workspaceAgentModel";
 import {
   reviewKey,
   reviewOutputSchema,
@@ -240,40 +231,7 @@ export function useReviewRuns(entries: readonly ReviewEntry[]) {
       return;
     const target = reviewTarget(entry);
     if (!target) throw new Error(m(msg("The link does not match this pull request.")));
-    const config = registry.get(serverEnvironment.configValueAtom(environmentId));
-    const project = registry.get(
-      environmentProjects.projectAtom(scopeProjectRef(environmentId, projectId)),
-    );
-    if (!config) throw new Error(m(msg("The environment is not connected.")));
-    if (!project) throw new Error(m(msg("This project is no longer available.")));
-    const { providers, settings } = config;
-    const defaults = resolveProjectSettings(settings, projectId, project).settings;
-    const { selection } = resolveNewThreadModelSelection({
-      defaultSelection:
-        defaults.defaultModelSelection ??
-        resolveProjectDefaultProviderModelSelection(providers, settings, projectId),
-      fallbackSelection: settings.fallbackModelSelection ?? null,
-      providers,
-      settings,
-      projectId,
-      now: Date.now(),
-    });
-    const provider = providerInstanceEntriesFor(providers, settings, projectId).find(
-      (row) => row.instanceId === selection?.instanceId,
-    );
-    if (!selection || !provider?.enabled || !provider.isAvailable) {
-      throw new Error(m(msg("No provider available")));
-    }
-    const { mode, modes } = resolveCompatibleRuntimeMode(
-      "auto",
-      provider.snapshot.supportedRuntimeModes,
-    );
-    const runtimeMode = clampManagedRuntimeMode(config.managedPolicy, mode, modes);
-    if (!runtimeMode || runtimeMode === "full-access") {
-      throw new Error(
-        m(msg("This provider cannot run a review with the permitted access settings.")),
-      );
-    }
+    const { modelSelection, runtimeMode } = workspaceAgentModel(registry, entry, m);
 
     const handle = {
       environmentId,
@@ -296,7 +254,7 @@ export function useReviewRuns(entries: readonly ReviewEntry[]) {
           projectId,
           threadId,
           title: m(msg`Review ${{ pullRequest: `${target.repository}#${target.number}` }}`),
-          modelSelection: selection,
+          modelSelection,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           branch: null,

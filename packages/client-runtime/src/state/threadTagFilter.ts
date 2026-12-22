@@ -7,6 +7,14 @@ import {
 
 import { threadKey } from "./entities.ts";
 
+// A workspace agent belongs to its ticket or PR even before linking finishes.
+export const REVIEW_SESSION_PREFIX = "code-review-";
+export const IMPLEMENTATION_SESSION_PREFIX = "implementation-";
+
+export function isWorkspaceAgent(id: ThreadId): boolean {
+  return id.startsWith(REVIEW_SESSION_PREFIX) || id.startsWith(IMPLEMENTATION_SESSION_PREFIX);
+}
+
 type FilterableThread = Pick<
   OrchestrationV2ThreadShell,
   "id" | "lineage" | "tags" | "delegatedFrom"
@@ -45,9 +53,12 @@ export function visibleLinkedThreads<Row extends { readonly id: ThreadId }>(
   hiddenKeys: ReadonlySet<string>,
   hidingAnywhere: boolean,
 ): ReadonlyArray<Row> {
-  if (!hidingAnywhere && hiddenKeys.size === 0) return rows;
+  const visible = rows.some((row) => isWorkspaceAgent(row.id))
+    ? rows.filter((row) => !isWorkspaceAgent(row.id))
+    : rows;
+  if (!hidingAnywhere && hiddenKeys.size === 0) return visible;
   const loaded = new Set(loadedThreadRefs.map((ref) => ref.threadId));
-  return rows.filter((row) =>
+  return visible.filter((row) =>
     loaded.has(row.id)
       ? !hiddenKeys.has(threadKey({ environmentId, threadId: row.id }))
       : !hidingAnywhere,

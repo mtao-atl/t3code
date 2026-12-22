@@ -518,7 +518,13 @@ describe("issue toolkit handlers", () => {
   it.effect("reads but refuses to link an issue another project only lends its tracker for", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const lent = { ...detail, projectId: ProjectId.make("other"), writable: false };
+        const lent = {
+          ...detail,
+          projectId: ProjectId.make("other"),
+          writable: false,
+          priority: "High",
+          additionalFields: [{ name: "Acceptance criteria", value: "Keep retries bounded" }],
+        };
         const harness = yield* makeHarness({
           issueOverrides: {
             detail: () => Effect.succeed(lent),
@@ -535,7 +541,11 @@ describe("issue toolkit handlers", () => {
           },
         });
         const url = "https://github.com/acme/api/issues/5";
-        expect(yield* harness.call("read_issue", { url })).toMatchObject({ key: "5" });
+        expect(yield* harness.call("read_issue", { url })).toMatchObject({
+          key: "5",
+          priority: lent.priority,
+          additionalFields: lent.additionalFields,
+        });
         for (const params of [{ url }, { url, projectId: PROJECT_ID }]) {
           expect(yield* harness.call("link_issue", params).pipe(Effect.flip)).toMatchObject({
             _tag: "IssueOperationError",

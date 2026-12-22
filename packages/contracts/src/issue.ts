@@ -126,6 +126,7 @@ export const IssueSummary = Schema.Struct({
   url: TrimmedNonEmptyString,
   author: Schema.NullOr(IssueActor),
   state: IssueState,
+  priority: Schema.optionalKey(TrimmedNonEmptyString),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   closedAt: Schema.NullOr(IsoDateTime),
@@ -277,6 +278,16 @@ export const IssueDetail = Schema.Struct({
   /** The signed-in account, so a comment edit is offered only on the viewer's own remarks. */
   viewer: Schema.NullOr(TrimmedNonEmptyString),
   body: Schema.String,
+  /** Extra fields exposed by a tracker on the detail view, in display order. */
+  additionalFields: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        name: TrimmedNonEmptyString,
+        value: TrimmedNonEmptyString,
+        url: Schema.optionalKey(TrimmedNonEmptyString),
+      }),
+    ),
+  ),
   reactions: Schema.optional(Schema.Array(IssueReaction)),
   comments: Schema.Array(IssueComment),
   /** A new comment here is an internal note unless its audience is public. */
@@ -382,7 +393,22 @@ export const IssueListResult = Schema.Struct({
    * Every scope the listing covers, matched or not, with one project that reads it. A Linear team
    * bound in settings is named nowhere else. Absent from servers that predate it.
    */
-  scopes: Schema.optional(Schema.Array(IssueScopeRef)),
+  scopes: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        ...IssueScopeRef.fields,
+        /** Other projects sharing this account and scope. A ticket can be implemented in any of them. */
+        additionalProjects: Schema.optionalKey(
+          Schema.Array(
+            Schema.Struct({
+              projectId: ProjectId,
+              projectTitle: TrimmedNonEmptyString,
+            }),
+          ),
+        ),
+      }),
+    ),
+  ),
 });
 export type IssueListResult = typeof IssueListResult.Type;
 

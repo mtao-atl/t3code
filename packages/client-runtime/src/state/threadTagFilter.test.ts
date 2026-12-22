@@ -106,5 +106,12 @@ describe("hiddenThreadKeys", () => {
       visibleLinkedThreads(rows, local, loaded, NO_HIDDEN_THREADS, true).map((row) => row.id),
     ).toEqual(["private-subagent", "plain-private-side-chat"]);
     expect(visibleLinkedThreads(rows, local, loaded, NO_HIDDEN_THREADS, false)).toBe(rows);
+    const linkedRows = [
+      ...rows,
+      { id: ThreadId.make("implementation-1") },
+      { id: ThreadId.make("code-review-2") },
+    ];
+    expect(visibleLinkedThreads(linkedRows, local, loaded, NO_HIDDEN_THREADS, false)).toEqual(rows);
+    expect(visibleLinkedThreads(linkedRows, local, loaded, hidden, false)).toEqual(rows.slice(1));
   });
 });

@@ -27,7 +27,7 @@ import {
   threadRuntimeIsActive,
 } from "./models.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
-import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
+import { hiddenThreadKeys, isWorkspaceAgent, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
@@ -66,9 +66,6 @@ const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunSta
       thread.status === "running" ||
       thread.status === "waiting";
 
-// A review belongs to its PR from creation, even before the link arrives or on another client.
-export const REVIEW_SESSION_PREFIX = "code-review-";
-
 /**
  * Whether a thread shows under its PR or parent rather than in thread lists: a
  * subagent, a side chat, or a task a linked environment delegated here whose parent the
@@ -81,7 +78,7 @@ export function isShownUnderParent(
   delegatedUnderParent: ReadonlySet<string>,
 ): boolean {
   return (
-    ref.threadId.startsWith(REVIEW_SESSION_PREFIX) ||
+    isWorkspaceAgent(ref.threadId) ||
     !isListedThreadLineage(lineage) ||
     (delegatedUnderParent.size > 0 && delegatedUnderParent.has(threadKey(ref)))
   );
@@ -1248,8 +1245,10 @@ export function createEnvironmentThreadShellAtoms(input: {
     const threads = get(threadShellsAtom);
     const hidden = get(hiddenThreadKeysAtom);
     const movedCopies = get(movedCopyKeysAtom);
-    if (hidden.size === 0 && movedCopies.size === 0) return threads;
     return threads.filter((thread) => {
+      if (isWorkspaceAgent(thread.id) || isWorkspaceAgent(thread.lineage.rootThreadId))
+        return false;
+      if (hidden.size === 0 && movedCopies.size === 0) return true;
       const key = shellKey(thread);
       return !hidden.has(key) && !movedCopies.has(key);
     });

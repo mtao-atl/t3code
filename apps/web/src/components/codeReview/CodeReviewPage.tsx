@@ -1,4 +1,6 @@
 import { useAtom } from "@effect/atom-react";
+import { findProjectForChangeRequest } from "@t3tools/client-runtime/change-request-links";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   rememberPullRequestHosts,
@@ -7,7 +9,7 @@ import {
   type PullRequestHostRead,
 } from "@t3tools/client-runtime/pull-request-list-merge";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, PullRequestListInput } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, PullRequestListInput } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
 import * as Schema from "effect/Schema";
@@ -19,7 +21,6 @@ import {
   CheckIcon,
   CircleAlertIcon,
   ChevronDownIcon,
-  ExternalLinkIcon,
   HistoryIcon,
   ListChecksIcon,
   MessageSquareIcon,
@@ -30,7 +31,7 @@ import {
   SquareIcon,
   Undo2Icon,
 } from "lucide-react";
-import { Activity, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
 import { isElectron } from "~/env";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -45,9 +46,7 @@ import { registerCommands } from "~/shortcuts/dispatcher";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { pullRequestEnvironment, usePullRequestHostList } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { ComposerHandleContext } from "~/composerHandleContext";
-import ChatView from "../ChatView";
-import { BackgroundThreadContext } from "../chat/backgroundThread";
+import { AgentWorkspace, WorkspaceAgentChat } from "../AgentWorkspace";
 import { missionShortcutAllowed } from "../missionControlNavigation";
 import { RelativeTime } from "../RelativeTime";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -79,7 +78,7 @@ import { ReviewAgentSettings, useReviewInstructions } from "./ReviewAgentSetting
 import { ReviewBatchActions } from "./ReviewBatchActions";
 import { isReviewPosted, ReviewDrafts } from "./ReviewDrafts";
 import { ReviewRepositoryFilter, ReviewRepositoryPin } from "./ReviewRepositoryFilter";
-import { reviewKey, reviewTarget, type ReviewEntry, type ReviewRun } from "./reviewRun";
+import { reviewKey, type ReviewEntry, type ReviewRun } from "./reviewRun";
 import { setReviewSettled, useReviewRuns, useReviewSessions } from "./useReviewRuns";
 
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
@@ -213,18 +212,11 @@ function ViewerDecision({ entry }: { entry: ReviewEntry }) {
   return null;
 }
 
-function ReviewMeta({ entry, status }: { entry: ReviewEntry; status?: string | null }) {
-  const { Icon } = getSourceControlPresentationForKind(entry.provider);
+function ReviewMeta({ entry, status }: { entry: ReviewEntry; status: string | null }) {
   return (
     <span className="flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
-      {status === undefined && (
-        <>
-          <Icon className="size-3.5 shrink-0" />
-          <span className="truncate">{entry.repository}</span>
-        </>
-      )}
       <span>#{entry.number}</span>
-      {status !== undefined && <ViewerDecision entry={entry} />}
+      <ViewerDecision entry={entry} />
       {status && <span className="shrink-0 text-foreground/80">· {status}</span>}
       {entry.author && (
         <span className="max-w-40 truncate @max-lg/review:hidden">
@@ -254,18 +246,8 @@ function DraftButton({ count, onClick }: { count: number; onClick: () => void })
   );
 }
 
-// Delay the other pane's queries until its first visit, then keep its tab and unsaved edits.
-function ReviewPane({ visible, children }: { visible: boolean; children: ReactNode }) {
-  const [visited, setVisited] = useState(visible);
-  if (!visited) {
-    if (!visible) return null;
-    setVisited(true);
-  }
-  return <Activity mode={visible ? "visible" : "hidden"}>{children}</Activity>;
-}
-
 function ReviewDetail({
-  entry,
+  entry: request,
   run,
   showReview,
   back,
@@ -273,70 +255,49 @@ function ReviewDetail({
   stop,
   refreshQueue,
 }: {
-  entry: ReviewEntry;
+  entry:
+    | ReviewEntry
+    | Pick<ReviewEntry, "environmentId" | "projectId" | "host" | "repository" | "number">;
   run: ReviewRun | undefined;
   showReview: boolean;
   back: () => void;
-  start: () => void;
+  start: (entry: ReviewEntry) => void;
   stop: (run: ReviewRun) => void;
   refreshQueue: () => void;
 }) {
   const gt = useGT();
+  const entry = "url" in request ? request : null;
   const running = run?.status === "starting" || run?.status === "running";
-  const [view, setView] = useState<"pr" | "review" | "agent">(showReview ? "review" : "pr");
-  const viewingDrafts = view === "review" && !!run?.result;
-  const viewingAgent = !!run && (view === "agent" || (view === "review" && !run.result));
-  const viewingPr = !viewingDrafts && !viewingAgent;
-  const target = reviewTarget(entry);
+  const [open, setOpen] = useState<boolean | "auto">(showReview || "auto");
+  const [revealUrl, setRevealUrl] = useState<string>();
   function start() {
-    setView("review");
-    launch();
+    if (!entry) return;
+    setOpen(true);
+    launch(entry);
   }
   return (
     <>
       <WorkspacePageHeader electron={isElectron} className="border-b">
         <Button
+          aria-label={gt`Code Review`}
           size="compact"
           variant="ghost"
           className="[-webkit-app-region:no-drag]"
           onClick={back}
         >
           <ArrowLeftIcon />
-          {gt`Code Review`}
+          <span className="@max-sm/review:hidden">{gt`Code Review`}</span>
         </Button>
-        <ViewerDecision entry={entry} />
+        <span className="max-w-64 truncate text-xs text-muted-foreground @max-xl/review:hidden">
+          {request.repository} #{request.number}
+        </span>
+        {entry && <ViewerDecision entry={entry} />}
         <div
           data-workspace-titlebar-controls
           className="ms-auto flex min-w-0 items-center gap-2 [-webkit-app-region:no-drag]"
         >
-          {run && (
-            <>
-              <span className="max-w-52 truncate text-xs text-muted-foreground @max-xl/review:hidden">
-                {entry.repository} #{entry.number}
-              </span>
-              {!viewingDrafts && (
-                <ReviewActionButton
-                  label={gt`Open pull request`}
-                  aria-pressed={viewingPr}
-                  onClick={() => setView("pr")}
-                >
-                  <PullRequestGlyph.pullRequest />
-                </ReviewActionButton>
-              )}
-              <ReviewActionButton
-                label={gt`Open agent thread`}
-                aria-pressed={viewingAgent}
-                onClick={() => setView("agent")}
-              >
-                <BotIcon />
-              </ReviewActionButton>
-              {run.result && (
-                <DraftButton count={run.result.findings.length} onClick={() => setView("review")} />
-              )}
-            </>
-          )}
-          <ReviewAgentSettings iconOnly />
-          {run?.result ? null : running ? (
+          {entry && <ReviewAgentSettings iconOnly />}
+          {running ? (
             <>
               <SharedTooltipTrigger
                 label={gt`You can leave this page while the agent works.`}
@@ -356,7 +317,7 @@ function ReviewDetail({
                 <SquareIcon />
               </ReviewActionButton>
             </>
-          ) : (
+          ) : entry && !run?.result ? (
             <ReviewActionButton
               label={gt`Run review`}
               onClick={start}
@@ -368,109 +329,75 @@ function ReviewDetail({
             >
               <PlayIcon className="text-primary" />
             </ReviewActionButton>
+          ) : null}
+          {run && (
+            <ReviewActionButton label={gt`Review agent`} onClick={() => setOpen(true)}>
+              <BotIcon />
+            </ReviewActionButton>
           )}
         </div>
       </WorkspacePageHeader>
-      {run?.error && (
-        <p
-          role="alert"
-          className="max-h-24 overflow-y-auto border-b px-4 py-2 text-sm wrap-anywhere text-destructive-foreground"
-        >
-          {run.error}
-        </p>
-      )}
-      {run?.status === "stopped" && (
-        <p
-          role="status"
-          className="border-b px-4 py-2 text-sm text-muted-foreground"
-        >{gt`Review stopped`}</p>
-      )}
-      {viewingAgent && run && (
-        <section
-          data-side-chat-pane=""
-          aria-label={gt`Review agent`}
-          className="flex min-h-0 min-w-0 flex-1 flex-col"
-        >
-          {run.status === "starting" ? (
+      <AgentWorkspace
+        open={run ? open : false}
+        onClose={() => setOpen(false)}
+        title={gt`Review agent`}
+        toolbar={
+          run?.result && <span className="text-xs text-success-foreground">{gt`Completed`}</span>
+        }
+        renderPanel={(mainVisible) =>
+          !entry || !run || run.status === "starting" ? (
             <Spinner className="m-auto" />
           ) : (
-            <BackgroundThreadContext value>
-              <ComposerHandleContext value={null}>
-                <ChatView
-                  key={run.threadRef.threadId}
-                  {...run.threadRef}
-                  routeKind="server"
-                  embedded="review"
-                />
-              </ComposerHandleContext>
-            </BackgroundThreadContext>
-          )}
-        </section>
-      )}
-      <ReviewPane visible={viewingPr}>
-        <div className="min-h-0 flex-1">
-          <Suspense fallback={<PullRequestDetailGhost seed={entry} number={entry.number} />}>
+            <>
+              {run.error && (
+                <p
+                  role="alert"
+                  className="max-h-24 overflow-y-auto border-b px-4 py-2 text-sm wrap-anywhere text-destructive-foreground"
+                >
+                  {run.error}
+                </p>
+              )}
+              {run.status === "stopped" && (
+                <p
+                  role="status"
+                  className="border-b px-4 py-2 text-sm text-muted-foreground"
+                >{gt`Review stopped`}</p>
+              )}
+              <ReviewDrafts
+                key={run.threadRef.threadId}
+                entry={entry}
+                threadId={run.threadRef.threadId}
+                review={run.result}
+                chat={<WorkspaceAgentChat threadRef={run.threadRef} />}
+                onReviewAgain={start}
+                onReveal={(url) => {
+                  setRevealUrl(url);
+                  if (!mainVisible) setOpen(false);
+                }}
+              />
+            </>
+          )
+        }
+      >
+        {(visible) => (
+          <Suspense fallback={<PullRequestDetailGhost seed={entry} number={request.number} />}>
             <PullRequestDetailPanel
-              environmentId={entry.environmentId}
-              reference={pullRequestPanelReference(entry)}
+              environmentId={request.environmentId}
+              reference={pullRequestPanelReference(request)}
               listEntry={entry}
+              revealUrl={revealUrl}
+              onRevealSettled={(url) =>
+                setRevealUrl((current) => (current === url ? undefined : current))
+              }
               getShortcutContext={getPullRequestPageShortcutContext}
-              shortcutsEnabled={viewingPr}
+              shortcutsEnabled={visible}
               onActed={(_, phase = "done") => {
                 if (phase === "done") refreshQueue();
               }}
             />
           </Suspense>
-        </div>
-      </ReviewPane>
-      {run?.result && (
-        <ReviewPane visible={viewingDrafts}>
-          <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6 @lg/review:px-8">
-            <div className="mx-auto flex max-w-4xl flex-col gap-5">
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    size="compact"
-                    variant="ghost"
-                    onClick={() => setView("pr")}
-                    onPointerEnter={preloadPullRequestDetailPanel}
-                    onFocus={preloadPullRequestDetailPanel}
-                  >
-                    <ArrowLeftIcon />
-                    {gt`Open pull request`}
-                  </Button>
-                  <ReviewMeta entry={entry} />
-                  {target && (
-                    <SharedTooltipTrigger
-                      label={gt`Open in browser`}
-                      render={
-                        <a
-                          href={target.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={gt`Open in browser`}
-                          className="flex size-6 items-center justify-center text-muted-foreground hover:text-foreground"
-                        >
-                          <ExternalLinkIcon className="size-3.5" />
-                        </a>
-                      }
-                    />
-                  )}
-                </div>
-                <h2 className="text-xl font-semibold wrap-anywhere" dir="auto">
-                  {entry.title}
-                </h2>
-              </div>
-              <ReviewDrafts
-                entry={entry}
-                threadId={run.threadRef.threadId}
-                review={run.result}
-                onReviewAgain={start}
-              />
-            </div>
-          </div>
-        </ReviewPane>
-      )}
+        )}
+      </AgentWorkspace>
     </>
   );
 }
@@ -799,19 +726,61 @@ function ReviewRepository({
   );
 }
 
-export function CodeReviewPage({ reviewSession }: { reviewSession?: string | undefined }) {
+export interface CodeReviewSearch {
+  readonly reviewSession?: string | undefined;
+  readonly prUrl?: string | undefined;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly projectId?: ProjectId | undefined;
+}
+
+export function CodeReviewPage({
+  reviewSession,
+  prUrl,
+  environmentId,
+  projectId,
+}: CodeReviewSearch) {
   const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
   const sessions = useReviewSessions();
   const linked = sessions.find((session) => session.threadId === reviewSession)?.entry;
-  const [host, setHost] = useState(linked?.host ?? "bitbucket.org");
+  const parsed = prUrl && !reviewSession ? sourceControlClients.parseChangeRequestUrl(prUrl) : null;
+  const [host, setHost] = useState(
+    linked?.host ?? (parsed?.link.host === "github.com" ? "github.com" : "bitbucket.org"),
+  );
   const [opened, select] = useState<{ entry: ReviewEntry; showReview: boolean } | null>(null);
-  const selection = linked ? { entry: linked, showReview: true } : opened;
   const queue = useReviewQueue(host);
+  // A ticket may link to another repository. Only a matching review request or saved session
+  // can provide reviewer permissions. Other links still get the native PR viewer.
+  const link =
+    parsed && environmentId && projectId && queue.hosts.includes(parsed.link.host)
+      ? {
+          environmentId,
+          projectId:
+            findProjectForChangeRequest(
+              queue.projects.filter((p) => p.environmentId === environmentId),
+              parsed.link,
+            )?.id ?? projectId,
+          host: parsed.link.host,
+          repository: parsed.link.repository,
+          number: parsed.link.number,
+        }
+      : undefined;
+  const matchesLink = (entry: ReviewEntry) =>
+    link &&
+    entry.environmentId === link.environmentId &&
+    entry.projectId === link.projectId &&
+    entry.host === link.host &&
+    entry.repository.toLowerCase() === link.repository &&
+    entry.number === link.number;
+  const fromTicket = link
+    ? (queue.entries.find(matchesLink) ?? sessions.find(({ entry }) => matchesLink(entry))?.entry)
+    : undefined;
+  const selection = linked ? { entry: linked, showReview: true } : opened;
   const selected = selection
     ? (queue.byKey.get(reviewKey(selection.entry)) ?? selection.entry)
-    : undefined;
+    : fromTicket;
+  const detail = selected ?? link;
   const [expanded, setExpanded] = useAtom(reviewsOpenAtom);
   const [showSettled, setShowSettled] = useState(false);
   const [pins, setPins] = useLocalStorage("t3code:review-pins:v1:" + host, [], PinnedRepositories);
@@ -825,7 +794,7 @@ export function CodeReviewPage({ reviewSession }: { reviewSession?: string | und
   const [text, setText] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [checked, setChecked] = useState<ReadonlySet<string> | null>(null);
-  const selecting = checked !== null && !selected;
+  const selecting = checked !== null && !detail;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the visible queue owns Escape during selection
   useEffect(() => {
     if (!selecting) return;
@@ -855,7 +824,7 @@ export function CodeReviewPage({ reviewSession }: { reviewSession?: string | und
     );
   }
   // Saved reviews can outlive a request or be outside the loaded pages.
-  const activity = (selected ? [] : sessions)
+  const activity = (detail ? [] : sessions)
     .filter(
       ({ entry }) =>
         entry.host === host &&
@@ -877,7 +846,7 @@ export function CodeReviewPage({ reviewSession }: { reviewSession?: string | und
   const visibleActivity = activity.filter(
     ({ entry, settled }) => (!settled || showSettled) && matches(entry),
   );
-  const requests = selected ? [] : queue.entries.filter(matches);
+  const requests = detail ? [] : queue.entries.filter(matches);
   const { runFor, statusFor, start, stop } = useReviewRuns(
     selected
       ? [selected]
@@ -892,7 +861,7 @@ export function CodeReviewPage({ reviewSession }: { reviewSession?: string | und
   const marked = rows.filter(
     (row) => checked?.has(row.key) && !collapsed[row.entry.repository.toLowerCase()],
   );
-  if (!selected && checked && marked.length !== checked.size)
+  if (!detail && checked && marked.length !== checked.size)
     setChecked(new Set(marked.map((row) => row.key)));
   function check(items: readonly ReviewRow[], value: boolean) {
     setChecked((previous) => {
@@ -938,17 +907,23 @@ export function CodeReviewPage({ reviewSession }: { reviewSession?: string | und
       {...workspaceAreaProps("code-review", 1)}
       className="@container/review h-dvh min-h-0 overflow-hidden"
     >
-      {selected && selection ? (
+      {detail ? (
         <ReviewDetail
-          key={reviewKey(selected)}
-          entry={selected}
-          run={runFor(selected)}
-          showReview={selection.showReview}
+          key={JSON.stringify([
+            detail.environmentId,
+            detail.projectId,
+            detail.host,
+            detail.repository.toLowerCase(),
+            detail.number,
+          ])}
+          entry={detail}
+          run={selected ? runFor(selected) : undefined}
+          showReview={!!selection?.showReview}
           back={() => {
             select(null);
-            if (reviewSession) void navigate({ to: "/code-review", replace: true });
+            if (reviewSession || prUrl) void navigate({ to: "/code-review", replace: true });
           }}
-          start={() => launch(selected)}
+          start={launch}
           stop={(run) => void command(() => stop(run))}
           refreshQueue={() => void queue.refresh()}
         />

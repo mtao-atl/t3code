@@ -231,6 +231,8 @@ const make = Effect.gen(function* () {
           displayKey: detail.displayKey,
           title: detail.title,
           state: detail.state,
+          ...(detail.priority ? { priority: detail.priority } : {}),
+          ...(detail.additionalFields ? { additionalFields: detail.additionalFields } : {}),
           writable: detail.writable,
           capabilities: detail.capabilities,
           states: detail.states,

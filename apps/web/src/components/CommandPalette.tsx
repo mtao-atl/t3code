@@ -73,6 +73,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  LayersIcon,
   LayoutGridIcon,
   MessageSquareDashedIcon,
   LinkIcon,
@@ -2149,6 +2150,17 @@ function OpenCommandPaletteDialog(props: {
     icon: <PullRequestGlyph.pullRequest className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/code-review" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:implementation",
+    searchTerms: ["implementation", "jira", "tickets", "openspec", "explore"],
+    title: gt`Open Implementation`,
+    icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/implementation" });
     },
   });
 

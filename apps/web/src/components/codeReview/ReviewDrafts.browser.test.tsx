@@ -7,6 +7,10 @@ import {
   SourceControlProviderKind,
   ThreadId,
 } from "@t3tools/contracts";
+import {
+  parsePullRequestAnchor,
+  pullRequestDiffPathMatches,
+} from "@t3tools/shared/pullRequestAnchor";
 import * as Effect from "effect/Effect";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -119,16 +123,20 @@ function session(
   for (const [atom] of initialValues) registry.mount<unknown>(atom);
   const submit = vi.spyOn(pullRequestEnvironment.submitReview, "run").mockReturnValue(Effect.void);
   const threadId = ThreadId.make("draft-review-test");
+  const reveal = vi.fn<(url: string) => void>();
   return {
     entry,
     threadId,
     submit,
+    reveal,
     view: (result = review, viewer = "reviewer") => (
       <RegistryContext.Provider value={registry}>
         <ReviewDrafts
           entry={{ ...entry, viewer }}
           threadId={threadId}
           review={result}
+          chat={<input aria-label="Follow up" />}
+          onReveal={reveal}
           onReviewAgain={vi.fn()}
         />
       </RegistryContext.Provider>
@@ -220,6 +228,13 @@ it("keeps edits and exclusions through navigation and sends only the confirmed G
   await screen.getByRole("checkbox", { name: "Include Old call" }).click();
   await button("Edit draft").click();
   await screen.getByRole("textbox", { name: "Draft comment" }).fill("Handle null here.");
+  await button("Chat").click();
+  await screen.getByRole("textbox", { name: "Follow up" }).fill("What about null?");
+  await button("Review notes").click();
+  await button("Chat").click();
+  await expect
+    .element(screen.getByRole("textbox", { name: "Follow up" }))
+    .toHaveValue("What about null?");
   await button("Review notes").click();
   await button("Preview post (1)").click();
   await expect.element(screen.getByText("Handle null here.")).toBeVisible();
@@ -278,10 +293,19 @@ it("requires checking the current Bitbucket lines before posting drafts from an 
   const latest = "b".repeat(40);
   using props = session("bitbucket", latest);
   await using screen = await render(props.view());
+  await screen.getByRole("button", { name: "main.ts#R1" }).click();
   const preview = screen.getByRole("button", { name: "Preview post (2)" });
   const post = screen.getByRole("button", { name: "Post to Bitbucket" });
   const confirm = screen.getByRole("checkbox", { name: /checked these comments/ });
   await preview.click();
+  await screen.getByRole("button", { name: "main.ts#L1" }).click();
+  expect(props.reveal).toHaveBeenCalledTimes(2);
+  for (const [index, [url]] of props.reveal.mock.calls.entries()) {
+    const anchor = parsePullRequestAnchor(url);
+    if (anchor?.kind !== "diff") throw new Error("Finding did not select the native diff");
+    expect(pullRequestDiffPathMatches(anchor.digest, "main.ts")).toBe(true);
+    expect(anchor.range).toMatchObject({ start: 1, end: 1, side: index ? "left" : "right" });
+  }
   await expect.element(post).toBeDisabled();
   await expect.element(screen.getByText(headSha.slice(0, 12))).toBeVisible();
   await expect.element(screen.getByText(latest.slice(0, 12))).toBeVisible();

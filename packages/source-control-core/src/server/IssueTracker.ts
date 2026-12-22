@@ -13,6 +13,7 @@ import {
   type IssueCommentsPage,
   type IssueCreateResult,
   type IssueEvent,
+  type IssueDetail,
   type IssueInvolvement,
   type IssueListSort,
   type IssueLinkedPullRequest,
@@ -82,7 +83,8 @@ export interface TrackerIssuePage {
   readonly nextCursor: string | null;
 }
 
-export interface TrackerIssueDetail extends TrackerIssueSummary {
+export interface TrackerIssueDetail
+  extends TrackerIssueSummary, Pick<IssueDetail, "additionalFields"> {
   readonly body: string;
   readonly viewer: string | null;
   readonly viewerPermissions: IssueViewerPermissions;

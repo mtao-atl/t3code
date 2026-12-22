@@ -2,6 +2,7 @@ import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/b
 import {
   IssueCapabilities,
   IssueCommentAudience,
+  IssueDetail,
   IssueListState,
   IssueOperationError,
   IssueState,
@@ -167,6 +168,8 @@ export const ReadIssueResult = Schema.Struct({
   displayKey: Schema.String,
   title: Schema.String,
   state: IssueState,
+  priority: IssueDetail.fields.priority,
+  additionalFields: IssueDetail.fields.additionalFields,
   /** False for an issue outside every project's own scope: it can be read, not changed. */
   writable: Schema.Boolean,
   capabilities: IssueCapabilities,

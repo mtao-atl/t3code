@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { excerptRows, fileDiffRows } from "@t3tools/client-runtime/review-guide-tour";
@@ -11,8 +13,16 @@ import type { FileDiffMetadata } from "@pierre/diffs";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg, useGT, useMessages } from "gt-react";
-import { CheckIcon, EyeIcon, PencilIcon, RefreshCwIcon, SendIcon } from "lucide-react";
-import { lazy, Suspense, useContext, useState } from "react";
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  EyeIcon,
+  ExternalLinkIcon,
+  PencilIcon,
+  RefreshCwIcon,
+  SendIcon,
+} from "lucide-react";
+import { Activity, lazy, Suspense, useContext, useState, type ReactNode } from "react";
 
 import {
   readLocalStorageValue,
@@ -34,7 +44,14 @@ import { pullRequestPanelReference } from "../pullRequest/usePullRequestDetail";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Textarea } from "../ui/textarea";
-import { reviewKey, type ReviewEntry, type ReviewFinding, type ReviewResult } from "./reviewRun";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  reviewKey,
+  reviewTarget,
+  type ReviewEntry,
+  type ReviewFinding,
+  type ReviewResult,
+} from "./reviewRun";
 
 const DocumentPages = lazy(() => import("../files/DocumentPages"));
 
@@ -109,23 +126,77 @@ function Snippet({ file, finding }: { file: FileDiffMetadata; finding: ReviewFin
   );
 }
 
+type FindingLocation = Pick<ReviewFinding, "path" | "side" | "line">;
+
+function ReviewLocation({
+  entry,
+  finding,
+  onReveal,
+}: {
+  entry: ReviewEntry;
+  finding: FindingLocation;
+  onReveal: (url: string) => void;
+}) {
+  const { path, side, line } = finding;
+  const suffix = (side === "left" ? "L" : "R") + line;
+  return (
+    <button
+      type="button"
+      className="flex max-w-full cursor-pointer items-center gap-1 text-start text-xs text-primary hover:underline"
+      onClick={() => {
+        // T3’s native diff viewer understands the same path anchor for both hosts.
+        const digest = bytesToHex(sha256(utf8ToBytes(path)));
+        onReveal(`${entry.url.split("#")[0]}#diff-${digest}${suffix}`);
+      }}
+    >
+      <code className="min-w-0 wrap-anywhere">
+        {path}#{suffix}
+      </code>
+      <ArrowUpRightIcon className="size-3 shrink-0" />
+    </button>
+  );
+}
+
+type ReviewTab = "chat" | "drafts" | "notes";
+
 interface ReviewDraftProps {
   readonly entry: ReviewEntry;
   readonly threadId: ThreadId;
-  readonly review: ReviewResult;
+  readonly review: ReviewResult | undefined;
+  readonly chat: ReactNode;
+  readonly onReveal: (url: string) => void;
   readonly onReviewAgain: () => void;
 }
 
-export function ReviewDrafts({ entry, threadId, review, onReviewAgain }: ReviewDraftProps) {
+export function ReviewDrafts({
+  entry,
+  threadId,
+  review,
+  chat,
+  onReveal,
+  onReviewAgain,
+}: ReviewDraftProps) {
   const storageKey = draftKey(entry, threadId);
+  const [tab, setTab] = useState<ReviewTab | null>(null);
+  const selected = !review ? "chat" : (tab ?? (review.findings.length ? "drafts" : "notes"));
+  const [visited, setVisited] = useState(selected === "chat");
+  if (!visited && selected === "chat") setVisited(true);
   return (
-    <DraftEditor
-      key={storageKey + review.headSha}
-      entry={entry}
-      review={review}
-      onReviewAgain={onReviewAgain}
-      storageKey={storageKey}
-    />
+    <>
+      {review && (
+        <DraftEditor
+          key={storageKey + review.headSha}
+          entry={entry}
+          review={review}
+          onReviewAgain={onReviewAgain}
+          onReveal={onReveal}
+          storageKey={storageKey}
+          tab={selected}
+          setTab={setTab}
+        />
+      )}
+      {visited && <Activity mode={selected === "chat" ? "visible" : "hidden"}>{chat}</Activity>}
+    </>
   );
 }
 
@@ -137,7 +208,15 @@ function DraftEditor({
   review,
   onReviewAgain,
   storageKey,
-}: Omit<ReviewDraftProps, "threadId"> & { storageKey: string }) {
+  onReveal,
+  tab,
+  setTab,
+}: Pick<ReviewDraftProps, "entry" | "onReveal" | "onReviewAgain"> & {
+  review: ReviewResult;
+  storageKey: string;
+  tab: ReviewTab;
+  setTab: (tab: ReviewTab) => void;
+}) {
   const gt = useGT();
   const m = useMessages();
   const { environmentId, provider, repository, number, host } = entry;
@@ -148,7 +227,7 @@ function DraftEditor({
   const drafts = saved.headSha === review.headSha ? saved : initial;
   const save = (next: Session) =>
     writeLocalStorageValue(storageKey, next, initial, Session, { keepRejected: true });
-  const [notes, setNotes] = useState(review.findings.length === 0);
+  const notes = tab === "notes";
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
   const [preview, setPreview] = useState<{
     comments: PreviewComment[];
@@ -160,7 +239,7 @@ function DraftEditor({
   const [error, setError] = useState<string | null>(null);
   const canWrite = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const submit = useAtomCommand(pullRequestEnvironment.submitReview, { reportFailure: false });
-  const needDiff = !drafts.posted && review.findings.length > 0;
+  const needDiff = !drafts.posted && review.findings.length > 0 && tab !== "chat";
   const findings = review.findings.map((finding, index) => {
     const { path, side, line } = finding;
     const id = JSON.stringify([index, path, side, line]);
@@ -342,7 +421,7 @@ function DraftEditor({
   if (preview && !drafts.posted) {
     const byId = new Map(selected.map((row) => [row.id, row]));
     return (
-      <section className="space-y-3 text-sm">
+      <section className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4 text-sm">
         <h2 className="text-base font-semibold">{gt`Post selected comments to ${{ brand }}?`}</h2>
         <div className="text-xs wrap-anywhere text-muted-foreground">
           {host}/{repository} #{number}
@@ -358,10 +437,7 @@ function DraftEditor({
           const row = byId.get(id);
           return (
             <div key={id} className="space-y-2 border-t pt-3">
-              <code className="block text-xs wrap-anywhere text-muted-foreground">
-                {path}#{side === "left" ? "L" : "R"}
-                {line}
-              </code>
+              <ReviewLocation entry={entry} finding={{ path, side, line }} onReveal={onReveal} />
               {changed && row?.file && row.position && (
                 <Snippet file={row.file} finding={row.finding} />
               )}
@@ -410,42 +486,42 @@ function DraftEditor({
     );
   }
   const count = selected.length;
-  return (
-    <section className="min-w-0">
-      <div className="flex flex-wrap items-center gap-2 border-b pb-2">
-        <Button
-          variant={notes ? "ghost-muted" : "secondary"}
-          size="sm"
-          aria-pressed={!notes}
-          onClick={() => setNotes(false)}
+  const tabs = (
+    <nav
+      className="flex min-w-0 shrink-0 items-center gap-4 border-b px-4"
+      aria-label={gt`Review agent`}
+    >
+      {(["chat", "drafts", "notes"] as const).map((value) => (
+        <button
+          key={value}
+          type="button"
+          className="flex h-9 min-w-0 cursor-pointer items-center gap-1 border-b-2 border-transparent text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:border-primary aria-pressed:text-primary"
+          aria-pressed={tab === value}
+          aria-label={value === "notes" ? gt`Review notes` : undefined}
+          onClick={() => setTab(value)}
         >
-          {drafts.posted ? gt`Posted` : gt`Drafts`}{" "}
-          <span className="text-muted-foreground tabular-nums">
-            {drafts.posted ? rows.filter((r) => r.status === "posted").length : rows.length}
+          <span className="truncate">
+            {value === "chat"
+              ? gt`Chat`
+              : value === "notes"
+                ? gt`Notes`
+                : drafts.posted
+                  ? gt`Posted`
+                  : gt`Drafts`}
           </span>
-        </Button>
-        <Button
-          variant={notes ? "secondary" : "ghost-muted"}
-          size="sm"
-          aria-pressed={notes}
-          onClick={() => setNotes(true)}
-        >{gt`Review notes`}</Button>
-        {needDiff && (
-          <Button
-            className="ms-auto"
-            size="sm"
-            disabled={count === 0}
-            onClick={() => {
-              setError(null);
-              setNotes(false);
-              setPreview({ comments: previewComments(), confirmedHead: null });
-            }}
-          >
-            <EyeIcon />
-            {gt`Preview post (${{ count }})`}
-          </Button>
-        )}
-      </div>
+          {value === "drafts" && (
+            <span className="text-muted-foreground tabular-nums">
+              {drafts.posted ? rows.filter((r) => r.status === "posted").length : rows.length}
+            </span>
+          )}
+        </button>
+      ))}
+    </nav>
+  );
+  if (tab === "chat") return tabs;
+  const target = reviewTarget(entry);
+  const editor = (
+    <section key={tab} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4">
       {error && (
         <p role="alert" className="my-2 text-sm text-destructive-foreground">
           {error}
@@ -453,8 +529,24 @@ function DraftEditor({
       )}
       {notes ? (
         <div className="space-y-2 py-3">
-          <p className="text-xs text-muted-foreground">
+          <p className="flex items-center gap-1 text-xs text-muted-foreground">
             {gt`Reviewed commit`} <code>{review.headSha.slice(0, 12)}</code>
+            {target && (
+              <SharedTooltipTrigger
+                label={gt`Open in browser`}
+                render={
+                  <a
+                    href={target.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={gt`Open in browser`}
+                    className="ms-auto flex size-6 items-center justify-center text-muted-foreground hover:text-foreground"
+                  >
+                    <ExternalLinkIcon className="size-3.5" />
+                  </a>
+                }
+              />
+            )}
           </p>
           <ReviewNotes entry={entry} notes={review.notes} />
         </div>
@@ -528,10 +620,7 @@ function DraftEditor({
                 )}
                 {(included || sent || status === "verify") && (
                   <div className="min-w-0 space-y-2 sm:ps-6">
-                    <code className="block text-xs wrap-anywhere text-muted-foreground">
-                      {finding.path}#{finding.side === "left" ? "L" : "R"}
-                      {finding.line}
-                    </code>
+                    <ReviewLocation entry={entry} finding={finding} onReveal={onReveal} />
                     {included && file && position ? (
                       <Snippet file={file} finding={finding} />
                     ) : (
@@ -578,14 +667,35 @@ function DraftEditor({
           })}
         </>
       )}
-      {!editing && !posting && (notes || !needDiff || (pr && !sameHead)) && (
-        <div className="mt-4">
-          <Button variant="outline" size="compact" onClick={onReviewAgain}>
+    </section>
+  );
+  return (
+    <>
+      {tabs}
+      {editor}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-2 empty:hidden">
+        {!editing && !posting && (notes || !needDiff || (pr && !sameHead)) && (
+          <Button variant="ghost-muted" size="compact" onClick={onReviewAgain}>
             <RefreshCwIcon />
             {gt`Review again`}
           </Button>
-        </div>
-      )}
-    </section>
+        )}
+        {needDiff && (
+          <Button
+            size="compact"
+            className="ms-auto"
+            disabled={count === 0}
+            onClick={() => {
+              setError(null);
+              setTab("drafts");
+              setPreview({ comments: previewComments(), confirmedHead: null });
+            }}
+          >
+            <EyeIcon />
+            {gt`Preview post (${{ count }})`}
+          </Button>
+        )}
+      </div>
+    </>
   );
 }

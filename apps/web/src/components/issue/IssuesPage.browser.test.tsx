@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueTrackerKind,
   type IssueDetail,
@@ -13,8 +13,10 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Profiler } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
+import type { ImplementationEntry } from "../implementation/useImplementationSessions";
 
 const selectedIssue = {
   who: "all",
@@ -27,6 +29,7 @@ const selectedIssue = {
 } as const;
 const state = vi.hoisted(() => ({
   navigate: vi.fn(),
+  explore: vi.fn(async (_entry: ImplementationEntry) => {}),
   loadPage:
     vi.fn<
       (request: { input: IssueListInput }) => Promise<AsyncResult.AsyncResult<IssueListResult>>
@@ -62,6 +65,7 @@ vi.mock(import("~/state/server"), async (original) => {
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: (() => ({
+    isReady: true,
     environments: [
       {
         environmentId: "env-1",
@@ -84,6 +88,30 @@ vi.mock(import("~/state/presentation"), async (original) => {
     },
   };
 });
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+}));
+vi.mock(import("../implementation/useImplementationSessions"), async (original) => ({
+  ...(await original()),
+  useImplementationSessions: () => {
+    const savedEntries = state.explore.mock.calls.map(([entry]) => entry);
+    return {
+      start: state.explore,
+      savedEntries,
+      sessionFor: (entry) =>
+        savedEntries.some((e) => e.projectId === entry.projectId && e.url === entry.url)
+          ? {
+              status: "starting",
+              threadRef: { environmentId, threadId: ThreadId.make("implementation-1") },
+              stage: "explore",
+              messageId: MessageId.make("explore-1"),
+              label: "Starting…",
+            }
+          : undefined,
+    };
+  },
+}));
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
@@ -143,9 +171,11 @@ import {
 } from "~/rightPanelStore";
 import { LIVE_REFRESH_MIN_INTERVAL_MS } from "~/hooks/useLiveRefresh";
 import { IssuesPage } from "./IssuesPage";
+import { ImplementationPage } from "../implementation/ImplementationPage";
 
 function setup() {
   state.navigate.mockReset();
+  state.explore.mockClear();
   state.loadPage.mockReset();
   state.reload.mockReset();
   state.detailReads = [];
@@ -202,6 +232,109 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
     nextCursors: { [cursorKey]: next },
   };
 }
+
+it("shows the Jira ticket and requires an explicit OpenSpec project for a shared scope", async () => {
+  using setupState = setup();
+  const base = issuePage("7", "GitHub issue", "next");
+  const ticket = {
+    ...base.entries[0]!,
+    tracker: IssueTrackerKind.make("jira"),
+    host: "atlassian.net",
+    scope: "PLAT",
+    key: "PLAT-284",
+    displayKey: "PLAT-284",
+    title: "Retry webhooks",
+    url: "https://example.atlassian.net/browse/PLAT-284",
+    priority: "High",
+  };
+  const other = { projectId: ProjectId.make("project-2"), projectTitle: "webhooks" };
+  const { tracker, host, scope, projectId } = ticket;
+  setupState.registry.set(answers, [
+    [
+      environmentId,
+      {
+        ...base,
+        entries: [...base.entries, ticket],
+        scopes: [{ tracker, host, scope, projectId, additionalProjects: [other] }],
+        trackers: [{ ...base.trackers[0]!, tracker, host }],
+        nextCursors: {},
+      },
+    ],
+  ]);
+  const prUrl = "https://bitbucket.org/acme/hooks/pull-requests/5";
+  const detail: IssueDetail = {
+    ...ticket,
+    capabilities: {
+      create: false,
+      edit: false,
+      comment: false,
+      labels: false,
+      assignees: false,
+      reactions: false,
+      templates: false,
+      linkedPullRequests: false,
+      events: false,
+      search: true,
+    },
+    viewerPermissions: {
+      setState: false,
+      comment: false,
+      edit: false,
+      labels: false,
+      assignees: false,
+    },
+    writable: false,
+    states: [],
+    viewer: null,
+    body: "See [pull request](" + prUrl + ") and https://github.com/acme/web/pull/2",
+    additionalFields: [
+      { name: "Components", value: "Delivery" },
+      { name: "Sprint", value: "December" },
+    ],
+    comments: [],
+    commentsCursor: null,
+    events: [],
+    linkedPullRequests: [],
+  };
+  const atom = Atom.make<AsyncResult.AsyncResult<IssueDetail, Error>>(AsyncResult.success(detail));
+  state.detailAtomFactory = () => atom;
+  await using screen = await render(
+    <RegistryContext value={setupState.registry}>
+      <ImplementationPage />
+    </RegistryContext>,
+  );
+  await expect.element(screen.getByText("GitHub issue")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Start OpenSpec Explore for PLAT-284" }).click();
+  const explore = screen.getByRole("button", { name: "Explore", exact: true });
+  await expect.element(explore).toBeDisabled();
+  expect(state.explore).not.toHaveBeenCalled();
+  await expect.element(screen.getByText("December")).toBeVisible();
+  const nav = screen.getByRole("navigation", { name: "Ticket details" });
+  await nav.getByRole("button", { name: "Fields" }).click();
+  await expect.element(screen.getByText("Delivery")).toBeVisible();
+  await nav.getByRole("button", { name: "Activity" }).click();
+  await expect.element(screen.getByText("Nothing has happened here yet.")).toBeVisible();
+  await nav.getByRole("button", { name: "Links" }).click();
+  await expect.element(screen.getByRole("link", { name: "acme/web#2" })).toBeVisible();
+  await screen.getByRole("combobox", { name: "Project for OpenSpec" }).click();
+  await page.getByRole("option", { name: other.projectTitle }).click();
+  await screen.getByRole("link", { name: "acme/hooks#5" }).click();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/code-review",
+    search: { prUrl, environmentId, projectId: other.projectId },
+  });
+  await explore.click();
+  expect(state.explore).toHaveBeenCalledWith({ ...ticket, ...other, environmentId });
+  await screen.getByRole("button", { name: "Back to tickets" }).click();
+  await expect.element(screen.getByText("Retry webhooks")).toBeVisible();
+  await expect.element(screen.getByText("Saved sessions")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Open OpenSpec for PLAT-284" }).click();
+  await expect.element(screen.getByRole("heading", { name: "OpenSpec" })).toBeVisible();
+  await expect.element(screen.getByText(other.projectTitle, { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Close agent panel" }).click();
+  await screen.getByRole("button", { name: "OpenSpec", exact: true }).click();
+  expect(state.explore).toHaveBeenCalledTimes(1);
+});
 
 describe("IssuesPage selection", () => {
   it("names issues, not pull requests, when the issue list cannot load", async () => {

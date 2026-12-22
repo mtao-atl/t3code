@@ -215,16 +215,29 @@ describe("JiraIssueTracker", () => {
       const { tracker } = fakeJira({
         "GET /rest/api/3/myself": () => JULIUS,
         "GET /rest/api/3/issue/ENG-7": ({ query }) => {
-          expect(query.get("expand")).toBe("transitions,changelog");
+          expect(query.get("expand")).toBe("transitions,changelog,names");
+          expect(query.get("fields")).toBe("*all,-comment,-worklog");
           return issue(
             "ENG-7",
             {
+              priority: { name: "High" },
+              parent: { key: "ENG-2", fields: { summary: "Planning" } },
+              issuelinks: [{ type: { inward: "is blocked by" }, inwardIssue: { key: "ENG-4" } }],
+              attachment: [{ filename: "example.png", content: "https://other.example/files/1" }],
+              customfield_203: [{ name: "Sprint 2" }],
+              customfield_211: 0,
+              customfield_212: { self: "https://other.example/private" },
               description: {
                 type: "doc",
                 content: [{ type: "paragraph", content: [{ type: "text", text: "Body" }] }],
               },
             },
             {
+              names: {
+                customfield_203: "Sprint",
+                customfield_211: "Story points",
+                customfield_212: "Other",
+              },
               transitions: [
                 { id: "31", name: "Finish", to: DONE },
                 { id: "11", name: "Back", to: TODO },
@@ -283,6 +296,18 @@ describe("JiraIssueTracker", () => {
       expect(detail).toMatchObject({
         key: "ENG-7",
         body: "Body",
+        priority: "High",
+        additionalFields: [
+          {
+            name: "Parent",
+            value: "ENG-2 · Planning",
+            url: "https://acme.atlassian.net/browse/ENG-2",
+          },
+          { name: "is blocked by", value: "ENG-4", url: "https://acme.atlassian.net/browse/ENG-4" },
+          { name: "Attachments", value: "example.png" },
+          { name: "Sprint", value: "Sprint 2" },
+          { name: "Story points", value: "0" },
+        ],
         viewer: "Julius",
         commentCount: 51,
         commentsCursor: "1",

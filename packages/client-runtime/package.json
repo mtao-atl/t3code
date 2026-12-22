@@ -272,6 +272,7 @@
     "./pull-request-activity-filter": "./src/pullRequestActivityFilter.ts",
     "./pull-request-reply": "./src/pullRequestReply.ts",
     "./pull-request-list-merge": "./src/pullRequestListMerge.ts",
+    "./implementation": "./src/implementation.ts",
     "./issue-presentation": "./src/issuePresentation.ts",
     "./issue-list": "./src/issueList.ts",
     "./pull-request-query": "./src/pullRequestQuery.ts",

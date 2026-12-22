@@ -6,11 +6,13 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { isObject } from "effect/Predicate";
 import type {
   IssueActor,
   IssueCapabilities,
   IssueComment,
   IssueEvent,
+  IssueDetail,
   IssueInvolvement,
   IssueState,
   IssueViewerPermissions,
@@ -109,6 +111,72 @@ function toActor(user: JiraApi.JiraUser): IssueActor {
 const actorOf = (user: JiraApi.JiraUser | null | undefined) =>
   user == null ? null : toActor(user);
 
+function fieldValue(raw: unknown): string {
+  if (Array.isArray(raw)) return raw.map(fieldValue).filter(Boolean).join(", ");
+  if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") {
+    return String(raw).trim();
+  }
+  if (!isObject(raw)) return "";
+  if (raw.type === "doc") return adfToMarkdown(raw).trim();
+  const label = raw.displayName ?? raw.name ?? raw.value;
+  return typeof label === "string" ? label.trim() : "";
+}
+
+function issueFields({ fields, names }: JiraApi.JiraIssue, origin: string) {
+  const rows: Array<NonNullable<IssueDetail["additionalFields"]>[number]> = [];
+  function add(name: string, value: string, url?: string) {
+    if (name && value) rows.push({ name, value, ...(url ? { url } : {}) });
+  }
+  function reference(name: string, raw: unknown) {
+    if (!isObject(raw) || typeof raw.key !== "string" || !raw.key) return;
+    const title = isObject(raw.fields) ? fieldValue(raw.fields.summary) : "";
+    add(
+      name,
+      title ? `${raw.key} · ${title}` : raw.key,
+      `${origin}/browse/${encodeURIComponent(raw.key)}`,
+    );
+  }
+  const label = (key: string, fallback: string) => names?.[key]?.trim() || fallback;
+  for (const [key, fallback] of [
+    ["project", "Project"],
+    ["issuetype", "Issue type"],
+    ["resolution", "Resolution"],
+    ["components", "Components"],
+    ["fixVersions", "Fix versions"],
+    ["versions", "Affects versions"],
+    ["duedate", "Due date"],
+    ["environment", "Environment"],
+  ] as const)
+    add(label(key, fallback), fieldValue(fields[key]));
+  reference(label("parent", "Parent"), fields.parent);
+  if (Array.isArray(fields.subtasks)) {
+    for (const child of fields.subtasks) reference(label("subtasks", "Subtasks"), child);
+  }
+  if (Array.isArray(fields.issuelinks)) {
+    for (const link of fields.issuelinks) {
+      if (!isObject(link) || !isObject(link.type)) continue;
+      reference(fieldValue(link.type.inward), link.inwardIssue);
+      reference(fieldValue(link.type.outward), link.outwardIssue);
+    }
+  }
+  if (Array.isArray(fields.attachment)) {
+    for (const attachment of fields.attachment) {
+      if (!isObject(attachment)) continue;
+      const file = typeof attachment.content === "string" ? URL.parse(attachment.content) : null;
+      add(
+        label("attachment", "Attachments"),
+        fieldValue(attachment.filename),
+        file?.origin === origin ? file.href : undefined,
+      );
+    }
+  }
+  // Sprint, estimates and team-specific fields have different IDs on each Jira site.
+  for (const [key, name] of Object.entries(names ?? {})) {
+    if (key.startsWith("customfield_")) add(name.trim(), fieldValue(fields[key]));
+  }
+  return rows;
+}
+
 function toSummary(
   issue: JiraApi.JiraIssue,
   origin: string,
@@ -122,6 +190,7 @@ function toSummary(
     url: `${origin}/browse/${issue.key}`,
     author: actorOf(fields.reporter),
     state: toState(fields.status),
+    ...(fields.priority?.name.trim() ? { priority: fields.priority.name.trim() } : {}),
     createdAt: iso(fields.created),
     updatedAt: iso(fields.updated),
     closedAt:
@@ -398,7 +467,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         const [origin, issue, page, allowed, me] = yield* Effect.all(
           [
             jira.origin,
-            jira.getIssue(key),
+            jira.getIssue(key, true),
             jira.getComments({ key, startAt: 0, limit: COMMENTS_PAGE }),
             jira
               .permissions(key, [
@@ -416,6 +485,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         return {
           ...summary,
           body: adfToMarkdown(issue.fields.description),
+          additionalFields: issueFields(issue, origin),
           viewer: me === null ? null : toActor(me).login,
           viewerPermissions:
             allowed === null

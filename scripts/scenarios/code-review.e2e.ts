@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { environmentId, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const encodeProjection = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ThreadProjectionJson),
@@ -602,8 +602,20 @@ test(
     await expect(
       queue.getByRole("button", /Update the release tooling.*You approved/),
     ).toBeVisible();
-    await queue.getByRole("button", /Handle stale sessions/).tap();
+    const environment = await runPromise(environmentId(app.baseUrl));
+    const fromTicket = (number: number) =>
+      "/code-review?" +
+      new URLSearchParams({
+        prUrl: "https://bitbucket.org/example/demo/pull-requests/" + number,
+        environmentId: environment,
+        projectId: fixture.projectId,
+      });
+    await t3.open(fromTicket(20));
+    await expect(screen.getByRole("heading", "Unassigned change", { exact: true })).toBeVisible();
+    await expect(screen.getByRole("button", "Run review")).toHaveCount(0);
+    await t3.open(fromTicket(17));
     await expect(screen.getByText("Retry the request with the current session.")).toBeVisible();
+    await expect(screen.getByRole("button", "Run review")).toBeVisible();
     const tabs = screen.getByRole("navigation", "Pull request tabs");
     await expect(tabs.getByText("Timeline")).toBeVisible();
     expect(await browser.evaluate(() => sessionStorage.getItem("review"))).toBe(null);
@@ -617,8 +629,9 @@ test(
     await screen.getByRole("button", "Edit draft").tap();
     const comment = "Refresh the expired session before the retry to avoid a second 401.";
     await screen.getByRole("textbox", "Draft comment").fill(comment);
-    await screen.getByRole("button", "Open agent thread").tap();
-    const agent = screen.getByRole("region", "Review agent");
+    const agent = browser.locator('aside[aria-label="Review agent"]');
+    const previousPanelWidth = await agent.boundingBox();
+    await agent.getByRole("button", { name: "Chat", exact: true }).tap();
     await expect(agent).toBeVisible();
     await expect(agent.getByText(/Check whether user sessions/)).toBeVisible();
     await expect(
@@ -626,9 +639,18 @@ test(
     ).toHaveCount(0);
     expect(await browser.evaluate(() => location.pathname)).toBe("/code-review");
     await app.screenshot("embedded-agent");
-    await screen.getByRole("button", "Open pull request").tap();
     await expect(screen.getByText("session.ts", { exact: true })).toBeVisible();
-    await screen.getByRole("button", "1 draft").tap();
+    expect((await agent.boundingBox())?.width).toBe(previousPanelWidth?.width);
+    await agent.getByRole("button", { name: /Drafts/ }).tap();
+    await tabs.getByText("Summary", { exact: true }).tap();
+    await expect(screen.getByText("Retry the request with the current session.")).toBeVisible();
+    await agent.getByRole("button", { name: "session.ts#R2" }).tap();
+    await expect(
+      browser.locator(
+        '.diff-render-surface [data-line="2"][data-line-type="change-addition"][data-selected-line]',
+      ),
+    ).toBeVisible();
+    await expect(screen.getByRole("textbox", "Draft comment")).toHaveValue(comment);
     await screen.getByRole("button", "Save draft").tap();
     await expect(screen.getByText(comment)).toBeVisible();
     await app.screenshot("inline-draft");
@@ -639,15 +661,15 @@ test(
     await expect(screen.getByText("The retry currently uses the expired session.")).toBeVisible();
     await expect(browser.locator('iframe[title="Review notes"]')).toBeVisible();
     await app.screenshot("review-result");
-    const original = screen.getByRole("button", "Open pull request", { exact: true });
-    await expect(original).toHaveText("Open pull request");
+    const closeAgent = screen.getByRole("button", "Close agent panel");
+    const reopenAgent = screen.getByRole("button", "Review agent", { exact: true });
     await expect(screen.getByRole("link", "Open in browser")).toHaveAttribute(
       "href",
       "https://bitbucket.org/example/demo/pull-requests/17",
     );
-    await original.tap();
+    await closeAgent.tap();
     await expect(screen.getByText("session.ts", { exact: true })).toBeVisible();
-    await screen.getByRole("button", "1 draft").tap();
+    await reopenAgent.tap();
     await expect(screen.getByText("Checked the session lifetime.")).toBeVisible();
     await screen.getByRole("button", "Preview post (1)").tap();
     const postComments = screen.getByRole("button", "Post to Bitbucket");
@@ -668,6 +690,9 @@ test(
     expect(sent.instructions).toContain("Markdown");
     expect(sent.instructions).toContain("```html");
     expect(sent.instructions).toContain(instructions);
+    await t3.open(fromTicket(17));
+    await expect(agent.getByText(comment)).toBeVisible();
+    await expect(tabs.getByText("Summary", { exact: true })).toBeVisible();
     await t3.open("/mission-control");
     await expect(screen.getByRole("region", "Working")).toBeVisible();
     await expect(reviews).toHaveCount(0);
@@ -702,9 +727,9 @@ test(
     await reviews.getByRole("link", /Handle stale sessions/).tap();
     await expect(screen.getByText(comment)).toBeVisible();
     expect(await browser.evaluate(() => location.pathname)).toBe("/code-review");
-    await original.tap();
     await expect(screen.getByText("Retry the request with the current session.")).toBeVisible();
-    await screen.getByRole("button", "1 draft").tap();
+    await closeAgent.tap();
+    await reopenAgent.tap();
     await expect(screen.getByText(comment)).toBeVisible();
     await screen.getByRole("button", "Code Review", { exact: true }).last().tap();
     await expect(demo.getByText("· Drafts ready")).toBeVisible();
@@ -725,7 +750,7 @@ test(
       sessionStorage.setItem("head:17", "e".repeat(40));
       return null;
     });
-    await screen.getByRole("button", "Refresh", { exact: true }).tap();
+    await agent.getByRole("button", { name: "Refresh", exact: true }).tap();
     await expect(screen.getByText("e".repeat(12))).toBeVisible();
     await expect(postComments).toBeDisabled();
     await checkComments.tap();
@@ -800,7 +825,8 @@ test(
     await expect(reviews.getByRole("link")).toHaveCount(1);
     await reviews.getByRole("button", "Unpin example/tools").tap();
     await reviews.getByRole("link", /Update the release tooling/).tap();
-    await expect(screen.getByRole("button", "Open pull request")).toBeVisible();
+    await expect(tabs.getByText("Summary", { exact: true })).toBeVisible();
+    await expect(agent).toBeVisible();
     expect((await writes()).slice(6)).toMatchObject([
       {
         host: "bitbucket.org",

@@ -8,7 +8,11 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import { threadKey } from "./entities.ts";
-import { hiddenThreadKeys, type TagFilteredEnvironment } from "./threadTagFilter.ts";
+import {
+  hiddenThreadKeys,
+  isWorkspaceAgent,
+  type TagFilteredEnvironment,
+} from "./threadTagFilter.ts";
 
 export interface ArchivedSnapshotEntry {
   readonly environmentId: EnvironmentId;
@@ -98,7 +102,7 @@ export function createArchivedThreadSnapshotsAtomFamily<E>(options: {
       // unarchives a thread; the thread is live again and no longer belongs here.
       const shown = (environmentId: EnvironmentId, thread: { readonly id: ThreadId }) => {
         const key = threadKey({ environmentId, threadId: thread.id });
-        return !hidden.has(key) && !live.has(key);
+        return !isWorkspaceAgent(thread.id) && !hidden.has(key) && !live.has(key);
       };
       if (
         snapshots.every(({ environmentId, snapshot }) =>

@@ -80,7 +80,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { ChevronDownIcon, LayoutGridIcon, ListFilterIcon, PlusIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, LayersIcon, LayoutGridIcon, ListFilterIcon, PlusIcon, XIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -3661,6 +3661,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
 
   const missionControlActive = routeUtilityPathname === "/mission-control";
+  const implementationActive = routeUtilityPathname === "/implementation";
   const codeReviewActive = routeUtilityPathname === "/code-review";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
   useEffect(() => {
@@ -3901,6 +3902,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             >
               <PullRequestGlyph.pullRequest />
               <span className="truncate">{gt`Code Review`}</span>
+            </SidebarMenuButton>
+            <SidebarMenuButton
+              data-link-hint-target
+              isActive={implementationActive}
+              aria-current={implementationActive ? "page" : undefined}
+              onClick={() => {
+                if (isMobile) setOpenMobile(false);
+                void router.navigate({ to: "/implementation" });
+              }}
+            >
+              <LayersIcon />
+              <span className="truncate">{gt`Implementation`}</span>
             </SidebarMenuButton>
           </SidebarGroup>
         }

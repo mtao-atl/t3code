@@ -674,6 +674,7 @@ describe("IssueService with a standalone tracker", () => {
       // The same team key on two accounts is two scopes, each with its own cursor and viewer.
       const listed = yield* service.list({ state: "open", involvement: "assigned" });
       expect(calls.sort()).toEqual(["first ", "second "]);
+      expect(listed.scopes?.some((scope) => scope.additionalProjects)).toBe(false);
       expect(listed).toMatchObject({
         viewers: { "linear.app": "viewer-first", "linear.app second": "viewer-second" },
         nextCursors: { "linear.app eng": "first-next", "linear.app second/eng": "second-next" },
@@ -801,6 +802,24 @@ describe("IssueService with a standalone tracker", () => {
         host: "linear.app",
         scope: "ENG",
       });
+      const shared = yield* makeService({
+        projects,
+        trackers,
+        bindings: {
+          web: { tracker: LINEAR, scope: "ENG" },
+          notes: { tracker: LINEAR, scope: "ENG" },
+        },
+      });
+      const once = yield* shared.list({ state: "open", host: "linear.app" });
+      expect(once.entries).toHaveLength(1);
+      const first = once.entries[0]!.projectId;
+      const second = first === "web" ? "notes" : "web";
+      expect(once.scopes).toMatchObject([
+        {
+          projectId: first,
+          additionalProjects: [{ projectId: second, projectTitle: second }],
+        },
+      ]);
       // Narrowed to one project, both of its trackers are still read.
       listed.length = 0;
       const selected = yield* bound.list({ state: "open", projectId: "web" as ProjectId });

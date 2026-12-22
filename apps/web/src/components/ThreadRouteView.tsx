@@ -2,6 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
+  IMPLEMENTATION_SESSION_PREFIX,
+  REVIEW_SESSION_PREFIX,
   threadErrorText,
   type ThreadSyncError,
   visibilityParentKey,
@@ -253,6 +255,18 @@ export function ThreadRouteView({
     view = <UnreachableEnvironmentState />;
   } else if (hiddenByTagFilter) {
     redirect = <Navigate to="/" replace />;
+  } else if (target.threadRef.threadId.startsWith(IMPLEMENTATION_SESSION_PREFIX)) {
+    redirect = (
+      <Navigate
+        to="/implementation"
+        search={{ implementationSession: target.threadRef.threadId }}
+        replace
+      />
+    );
+  } else if (target.threadRef.threadId.startsWith(REVIEW_SESSION_PREFIX)) {
+    redirect = (
+      <Navigate to="/code-review" search={{ reviewSession: target.threadRef.threadId }} replace />
+    );
   } else if (loadFailure !== null) {
     view = <ThreadLoadFailedState error={loadFailure} />;
   } else if (offShellBlocked) {

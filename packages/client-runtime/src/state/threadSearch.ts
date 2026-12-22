@@ -26,6 +26,7 @@ import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import type { EnvironmentThreadShell } from "./models.ts";
+import { isWorkspaceAgent } from "./threadTagFilter.ts";
 import { getThreadSortTimestamp } from "./threadSort.ts";
 
 /**
@@ -324,11 +325,14 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         if (AsyncResult.isFailure(result)) failures += 1;
         const value = AsyncResult.getOrElse(result, () => null);
         if (value !== null) {
-          matches.push(...value.matches.map((match) => ({ ...match, environmentId })));
-          if (value.threads !== undefined && value.threads.length > 0) {
+          for (const match of value.matches) {
+            if (!isWorkspaceAgent(match.threadId)) matches.push({ ...match, environmentId });
+          }
+          const threads = value.threads?.filter((thread) => !isWorkspaceAgent(thread.id));
+          if (threads !== undefined && threads.length > 0) {
             rows.push({
               environmentId,
-              read: { snapshotSequence: value.snapshotSequence ?? 0, threads: value.threads },
+              read: { snapshotSequence: value.snapshotSequence ?? 0, threads },
             });
           }
         }
