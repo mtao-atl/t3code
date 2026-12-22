@@ -1,5 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
+  canMoveOpenSpecTicket,
+  implementationStatus,
+} from "@t3tools/client-runtime/implementation";
+import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   IMPLEMENTATION_SESSION_PREFIX,
   type EnvironmentThreadState,
@@ -8,8 +12,10 @@ import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
   IssueTrackerKind,
+  MessageId,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   type OrchestrationV2Run,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -24,7 +30,7 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "~/state/threads";
-import { makeThreadProjectionFixture } from "~/test-fixtures";
+import { makeThreadFixture, makeThreadProjectionFixture } from "~/test-fixtures";
 import { act, render } from "../../../test/render";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { environmentProjects } from "~/state/projects";
@@ -76,6 +82,46 @@ function Ticket({ ticket }: { ticket: ImplementationEntry }) {
     </>
   );
 }
+
+it("locks stale and waiting runs and shows only explicit integration verdicts from the agent", () => {
+  const shell = makeThreadFixture({
+    latestRun: {
+      runId: RunId.make("integration"),
+      status: "completed",
+      requestedAt: null,
+      startedAt: null,
+      completedAt: entry.updatedAt,
+      assistantMessageId: null,
+    },
+  });
+  const review = (text: string, role: "user" | "assistant" = "assistant") => ({
+    ...shell,
+    source: {
+      ...shell.source,
+      latestVisibleMessage: {
+        id: MessageId.make("report"),
+        role,
+        text,
+        updatedAt: shell.source.updatedAt,
+      },
+    },
+  });
+  const passed = review("Review passed\nBuild and integration tests passed.");
+  expect(implementationStatus(passed, "integration", "review")).toBe("running");
+  expect(canMoveOpenSpecTicket(implementationStatus(passed, "integration"))).toBe(false);
+  expect(
+    canMoveOpenSpecTicket(implementationStatus({ ...passed, hasPendingApprovals: true })),
+  ).toBe(false);
+  expect(implementationStatus(passed, "previous", "review")).toBe("passed");
+  expect(implementationStatus(passed, "previous", "apply")).toBe("finished");
+  expect(implementationStatus(review("Passed after fix"), "previous", "review")).toBe("fixed");
+  expect(implementationStatus(review("Changes needed"), "previous", "review")).toBe("changes");
+  expect(implementationStatus(review("Review blocked"), "previous", "review")).toBe("blocked");
+  expect(implementationStatus(review("Review passed", "user"), "previous", "review")).toBe(
+    "finished",
+  );
+  expect(implementationStatus(review("Review passed? No."), "previous", "review")).toBe("finished");
+});
 
 it("keeps one agent per site and retries a failed proposal before Apply, including after reload", async () => {
   const ok = Effect.succeed({ sequence: 1 });
@@ -190,25 +236,48 @@ it("keeps one agent per site and retries a failed proposal before Apply, includi
     dispatch.mockReturnValue(Effect.succeed({ sequence: 4 }));
     await button("Apply change").click();
     await complete(4, "completed");
+    dispatch.mockReturnValue(Effect.succeed({ sequence: 5 }));
+    await button("Start review").click();
+    const review = dispatch.mock.calls[4]?.[1].input;
+    if (review?.type !== "message.dispatch") throw new Error("Missing review");
+    expect(review.text).toContain("Build the affected service locally");
+    expect(review.text).toContain("integration tests");
+    expect(review.text).toContain(entry.url);
+    expect(review.text).toContain("exactly one focused repair attempt");
+    expect(review.text).toContain("Rebuild, rerun the configured checks");
+    expect(review.text).toContain("Never start a second repair");
+    expect(review.text).toContain("stop and report the blocker");
+    expect(review.text).toContain("OpenSpec requirements");
+    expect(review.text).not.toContain(entry.title);
+    await complete(5, "completed");
+    await expect.element(button("Back to Apply")).toBeVisible();
     dispatch.mockReturnValueOnce(Effect.interrupt);
     await button("Archive change").click();
     await expect.element(button("Retry")).toBeVisible();
-    dispatch.mockReturnValue(Effect.succeed({ sequence: 5 }));
+    dispatch.mockReturnValue(Effect.succeed({ sequence: 6 }));
     await button("Retry").click();
-    await complete(6, "completed");
+    await complete(7, "completed");
     await expect.element(button("Explore again")).toBeVisible();
     const steps = dispatch.mock.calls.map(([, target]) => target.input);
     expect(steps[1]).toMatchObject({ text: expect.stringContaining("proposal.md") });
     expect(steps[3]).toMatchObject({ text: expect.stringContaining("tasks.md") });
-    expect(steps[4]).toMatchObject({ text: expect.stringContaining("openspec/changes/archive/") });
-    expect(steps[5]).toEqual(steps[4]);
+    expect(steps[5]).toMatchObject({ text: expect.stringContaining("openspec/changes/archive/") });
+    expect(steps[6]).toEqual(steps[5]);
     expect(steps).toMatchObject(
-      ["explore", "propose", "propose", "apply-change", "archive-change", "archive-change"].map(
-        (skill) => ({
-          threadId,
-          text: expect.stringContaining("$openspec-" + skill),
-        }),
-      ),
+      [
+        "explore",
+        "propose",
+        "propose",
+        "apply-change",
+        "integration review",
+        "archive-change",
+        "archive-change",
+      ].map((skill) => ({
+        threadId,
+        text: expect.stringContaining(
+          skill === "integration review" ? skill : "$openspec-" + skill,
+        ),
+      })),
     );
   } finally {
     registry.dispose();

@@ -23,6 +23,7 @@ import {
   type ImplementationSession,
   forgetImplementationSession,
   useSendOpenSpecStage,
+  useStageLabels,
 } from "./useImplementationSessions";
 
 interface PanelProps {
@@ -49,16 +50,14 @@ function OpenSpecChat({ entry, session, children }: PanelProps) {
   const next = useAtomValue(environmentThreadDetails.stateAtom(threadRef), (state) =>
     openSpecAction(state, session),
   );
-  const action = next === "unconfirmed" ? "retry" : next;
-  const labels = {
-    explore: gt`Explore`,
-    propose: gt`Propose`,
-    apply: gt`Apply`,
-    archive: gt`Archive`,
-  };
+  const needsAttention =
+    next === "archive" && (session.status === "changes" || session.status === "blocked");
+  const action = next === "unconfirmed" || needsAttention ? "retry" : next;
+  const labels = useStageLabels();
   const actions = {
     propose: gt`Create proposal`,
     apply: gt`Apply change`,
+    review: gt`Start review`,
     archive: gt`Archive change`,
     explore: gt`Explore again`,
     retry: gt`Retry`,
@@ -104,7 +103,7 @@ function OpenSpecChat({ entry, session, children }: PanelProps) {
   return (
     <>
       <ol
-        className="flex shrink-0 items-center justify-between gap-1 border-b px-3 py-2.5 text-xs text-muted-foreground"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-x-1 gap-y-1.5 border-b px-3 py-2.5 text-xs text-muted-foreground"
         aria-label={gt`OpenSpec workflow`}
       >
         {openSpecStages.map((step, index) => (
@@ -143,6 +142,16 @@ function OpenSpecChat({ entry, session, children }: PanelProps) {
                 </Button>
               }
             />
+          )}
+          {stage === "review" && next === "archive" && (
+            <Button
+              variant="ghost"
+              size="compact"
+              disabled={sending}
+              onClick={() => void request("apply")}
+            >
+              {gt`Back to Apply`}
+            </Button>
           )}
           <Button
             size="compact"

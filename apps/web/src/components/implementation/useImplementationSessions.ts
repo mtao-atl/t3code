@@ -1,6 +1,7 @@
 import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  canMoveOpenSpecTicket,
   implementationKey,
   implementationStatus,
   jiraTicketUrl,
@@ -49,6 +50,7 @@ const Handle = Schema.Struct({
   stage: Schema.Literals(openSpecStages),
   messageId: MessageId,
   sequence: Schema.optional(Schema.Number),
+  previousRunId: Schema.optional(Schema.String),
   startedAt: Schema.Number,
 });
 const Handles = Schema.Record(Schema.String, Handle);
@@ -76,10 +78,15 @@ const startingAtom = Atom.make<ReadonlyMap<string, Handle>>(new Map()).pipe(Atom
 
 // Opening the queue reads only saved agents' shell statuses. Chat subscribes to one ticket.
 const statusesAtom = Atom.family((serialized: string) => {
-  const refs = JSON.parse(serialized) as ScopedThreadRef[];
+  const refs = JSON.parse(serialized) as (ScopedThreadRef &
+    Pick<Handle, "stage" | "previousRunId">)[];
   return Atom.make((get) =>
     refs.map<ReturnType<typeof implementationStatus>>((ref) =>
-      implementationStatus(get(environmentThreadShells.quietThreadShellAtom(ref))),
+      implementationStatus(
+        get(environmentThreadShells.quietThreadShellAtom(ref)),
+        ref.previousRunId,
+        ref.stage,
+      ),
     ),
   );
 });
@@ -100,13 +107,31 @@ export function forgetImplementationSession(entry: ImplementationEntry, threadId
   );
 }
 
+export const defaultIntegrationReview = `Build the affected service locally using the repository's documented commands.
+Start the service and its required dependencies in an isolated local test environment. Check readiness.
+Run the relevant integration tests and exercise the changed behavior across service boundaries, including a failure case. Use the ticket and OpenSpec scenarios as acceptance criteria.
+Stop only the processes you started and clean up your test data.`;
+
+export function useIntegrationReview() {
+  return useLocalStorage(
+    "t3code:implementation-review:v1",
+    defaultIntegrationReview,
+    Schema.String,
+  );
+}
+
 export function useSendOpenSpecStage() {
+  const [reviewInstructions] = useIntegrationReview();
+  const registry = useContext(RegistryContext);
   const dispatch = useOrchestrationCommand(orchestrationEnvironment.v2.dispatchCommand, {
     reportFailure: false,
   });
 
   return async (handle: Handle, url: string) => {
     const { entry, threadId, messageId, stage } = handle;
+    const ref = scopeThreadRef(entry.environmentId, threadId);
+    const previousRunId = registry.get(environmentThreadShells.quietThreadShellAtom(ref))?.latestRun
+      ?.runId;
     const sent = await dispatch({
       environmentId: entry.environmentId,
       input: {
@@ -118,7 +143,7 @@ export function useSendOpenSpecStage() {
         messageId,
         dispatchMode: { type: "start_immediately" },
         attachments: [],
-        text: openSpecPrompt(stage, url),
+        text: openSpecPrompt(stage, url, reviewInstructions),
       },
     });
     // After a lost reply the environment may already have started. Leave the thread reachable.
@@ -127,7 +152,10 @@ export function useSendOpenSpecStage() {
       isAtomCommandInterrupted(sent) ||
       isAtomCommandOutcomeUnknown(sent)
     ) {
-      const saved = sent._tag === "Success" ? { ...handle, sequence: sent.value.sequence } : handle;
+      const saved =
+        sent._tag === "Success"
+          ? { ...handle, previousRunId, sequence: sent.value.sequence }
+          : handle;
       writeLocalStorageValue(
         storageKey,
         (handles) => ({ ...handles, [implementationKey(entry)]: saved }),
@@ -140,6 +168,17 @@ export function useSendOpenSpecStage() {
   };
 }
 
+export function useStageLabels() {
+  const gt = useGT();
+  return {
+    explore: gt`Explore`,
+    propose: gt`Propose`,
+    apply: gt`Apply`,
+    review: gt`Review`,
+    archive: gt`Archive`,
+  };
+}
+
 export function useImplementationSessions() {
   const gt = useGT();
   const m = useMessages();
@@ -149,9 +188,11 @@ export function useImplementationSessions() {
   const saved = Object.entries(handles)
     .filter(([key, handle]) => isSaved(key, handle))
     .sort(([, a], [, b]) => b.startedAt - a.startedAt);
-  const refs = saved.map(([, handle]) =>
-    scopeThreadRef(handle.entry.environmentId, handle.threadId),
-  );
+  const refs = saved.map(([, handle]) => ({
+    ...scopeThreadRef(handle.entry.environmentId, handle.threadId),
+    previousRunId: handle.previousRunId,
+    stage: handle.stage,
+  }));
   const statuses = useAtomValue(statusesAtom(JSON.stringify(refs)));
   const byKey = new Map(saved.map(([key], index) => [key, statuses[index]] as const));
   const create = useOrchestrationCommand(threadEnvironment.create, { reportFailure: false });
@@ -164,13 +205,18 @@ export function useImplementationSessions() {
     waiting: gt`Needs input`,
     failed: gt`Failed`,
     stopped: gt`Stopped`,
+    passed: gt`Review passed`,
+    fixed: gt`Passed after fix`,
+    changes: gt`Changes needed`,
+    blocked: gt`Review blocked`,
     unknown: "OpenSpec",
   };
   const stageLabels = {
-    explore: gt`Explore`,
-    propose: gt`Propose`,
-    apply: gt`Apply`,
-    archive: gt`Archive`,
+    explore: gt`Explored`,
+    propose: gt`Proposal ready`,
+    apply: gt`Applied`,
+    review: gt`Review results`,
+    archive: gt`Archived`,
   };
   function sessionFor(entry: ImplementationEntry): ImplementationSession | undefined {
     const key = implementationKey(entry);
@@ -189,34 +235,50 @@ export function useImplementationSessions() {
     };
   }
 
-  async function start(entry: ImplementationEntry) {
+  async function start(entry: ImplementationEntry, stage: OpenSpecStage = "explore") {
     const { environmentId, projectId, tracker, host, scope, key } = entry;
     const id = implementationKey(entry);
-    if (
-      registry.get(startingAtom).has(id) ||
-      isSaved(id, readLocalStorageValue(storageKey, {}, Handles)[id])
-    )
-      return;
+    if (registry.get(startingAtom).has(id)) return;
+    const savedHandle = readLocalStorageValue(storageKey, {}, Handles)[id];
+    const current = isSaved(id, savedHandle) ? savedHandle : undefined;
+    if (current) {
+      const ref = scopeThreadRef(environmentId, current.threadId);
+      const status = implementationStatus(
+        registry.get(environmentThreadShells.quietThreadShellAtom(ref)),
+        current.previousRunId,
+      );
+      if (
+        current.stage === stage ||
+        current.sequence === undefined ||
+        !canMoveOpenSpecTicket(status)
+      )
+        return;
+    }
     const url = jiraTicketUrl(entry);
     if (!url) throw new Error(m(msg("The link does not match this Jira ticket.")));
-    const model = workspaceAgentModel(registry, entry, m);
-    const threadId = ThreadId.make(IMPLEMENTATION_SESSION_PREFIX + randomUUID());
+    const threadId =
+      current?.threadId ?? ThreadId.make(IMPLEMENTATION_SESSION_PREFIX + randomUUID());
     const handle: Handle = {
       entry,
       threadId,
       messageId: newMessageId(),
-      stage: "explore",
+      stage,
       startedAt: Date.now(),
     };
     setStarting((rows) => new Map(rows).set(id, handle));
     const launch = async () => {
+      if (current) {
+        const result = await send(handle, url);
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+        return;
+      }
       const created = await create({
         environmentId,
         input: {
           projectId,
           threadId,
           title: "OpenSpec · " + key,
-          ...model,
+          ...workspaceAgentModel(registry, entry, m),
           interactionMode: DEFAULT_INTERACTION_MODE,
           branch: null,
           worktreePath: null,

@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { jiraPullRequestLink } from "@t3tools/client-runtime/implementation";
+import { jiraPullRequestLink, type OpenSpecStage } from "@t3tools/client-runtime/implementation";
 import {
   issueCursorsForHost,
   issueMoreFailureForHost,
@@ -9,22 +9,23 @@ import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trac
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope, type IssueListInput } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { groupBy } from "effect/Array";
+import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
   CheckIcon,
-  ChevronDownIcon,
+  Columns3Icon,
   CompassIcon,
   CopyIcon,
   LayersIcon,
-  PanelRightOpenIcon,
+  ListIcon,
   PlayIcon,
 } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -33,7 +34,7 @@ import { useDebouncedValue } from "~/state/queries";
 import { useEnvironmentScope } from "~/state/session";
 import { AgentWorkspace, WorkspaceAgentChat } from "../AgentWorkspace";
 import { JiraIcon } from "../Icons";
-import { RelativeTime } from "../RelativeTime";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { ReviewActionButton } from "../codeReview/ReviewActionButton";
 import { IssueDetailPanel } from "../issue/IssueDetailPanel";
@@ -46,6 +47,8 @@ import { RefreshIcon } from "../ui/refresh-icon";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
+import { ImplementationTickets, SessionStatus, type Ticket } from "./ImplementationTickets";
+import { IntegrationReviewSettings } from "./IntegrationReviewSettings";
 import { OpenSpecPanel } from "./OpenSpecPanel";
 import {
   implementationKey,
@@ -56,83 +59,6 @@ import {
 
 const JIRA_HOST = "atlassian.net";
 const OPENSPEC = "OpenSpec";
-type Ticket = {
-  entry: ImplementationEntry;
-  projects: readonly Pick<ImplementationEntry, "projectId" | "projectTitle">[];
-};
-
-function SessionStatus({ session }: { session: ImplementationSession }) {
-  const { status } = session;
-  return (
-    <span
-      role="status"
-      className={cn(
-        "inline-flex min-w-0 items-center gap-1.5 text-xs",
-        status === "failed"
-          ? "text-destructive-foreground"
-          : status === "waiting"
-            ? "text-warning-foreground"
-            : status === "finished"
-              ? "text-success-foreground"
-              : status === "stopped"
-                ? "text-muted-foreground"
-                : "text-primary",
-      )}
-    >
-      <span className="size-1.5 shrink-0 rounded-full bg-current" />
-      <span className="truncate">{session.label}</span>
-    </span>
-  );
-}
-
-function TicketRow({
-  entry,
-  session,
-  open,
-  explore,
-}: {
-  entry: ImplementationEntry;
-  session: ImplementationSession | undefined;
-  open: () => void;
-  explore: () => void;
-}) {
-  const gt = useGT();
-  const canStart = useEnvironmentScope(entry.environmentId, AuthOrchestrationOperateScope);
-  return (
-    <li className="flex items-center gap-2 px-2 hover:bg-accent/60 [content-visibility:auto] [contain-intrinsic-block-size:64px]">
-      <button
-        type="button"
-        className="min-w-0 flex-1 cursor-pointer py-2.5 text-start"
-        onClick={open}
-      >
-        <span className="block truncate text-sm font-medium" dir="auto">
-          {entry.title}
-        </span>
-        <span className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="shrink-0 font-medium">{entry.displayKey}</span>
-          {entry.priority && <span className="truncate">{entry.priority}</span>}
-          <span className="truncate">{entry.state.name}</span>
-          <span className="shrink-0 @max-md/implementation:hidden">
-            <RelativeTime timestamp={entry.updatedAt} />
-          </span>
-        </span>
-      </button>
-      {session && <SessionStatus session={session} />}
-      <ReviewActionButton
-        label={
-          session
-            ? gt`Open OpenSpec for ${{ ticket: entry.displayKey }}`
-            : gt`Start OpenSpec Explore for ${{ ticket: entry.displayKey }}`
-        }
-        disabled={!session && !canStart}
-        onClick={explore}
-      >
-        {session ? <PanelRightOpenIcon /> : <PlayIcon className="text-primary" />}
-      </ReviewActionButton>
-    </li>
-  );
-}
-
 function TicketDetail({
   entry,
   projects,
@@ -233,6 +159,7 @@ function TicketDetail({
             <>
               <span className="truncate text-xs text-muted-foreground">{entry.projectTitle}</span>
               <SessionStatus session={session} />
+              <IntegrationReviewSettings />
             </>
           )
         }
@@ -303,7 +230,8 @@ export function ImplementationPage({
   const [selection, select] = useState<(Ticket & { showAgent: boolean }) | null>(null);
   const [filter, setFilter] = useState<{ value: string; label: string } | null>(null);
   const [search, setSearch] = useState("");
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [activity, setActivity] = useState<"running" | "waiting" | null>(null);
+  const [board, setBoard] = useLocalStorage("t3code:implementation-board:v1", true, Schema.Boolean);
   const query = useDebouncedValue(issueSearchQuery(search), 300);
   const input: IssueListInput = {
     state: "open",
@@ -387,8 +315,37 @@ export function ImplementationPage({
   ];
   const matches = (ticket: Ticket) => !filter || projectKey(ticket) === filter.value;
   const tickets = entries.filter(matches);
-  const groups = groupBy(tickets, projectKey);
   const otherSessions = saved.filter(matches);
+  function row(ticket: Ticket) {
+    const entry = targets.get(ticket) ?? ticket.entry;
+    return { entry, projects: ticket.projects, session: sessionFor(entry) };
+  }
+  const rows = tickets.map(row);
+  const savedRows = otherSessions.map(row);
+  const status = ({ session }: ReturnType<typeof row>) =>
+    session?.status === "starting" ? "running" : session?.status;
+  const visible = (item: ReturnType<typeof row>) => !activity || status(item) === activity;
+  function activityButton(value: "running" | "waiting", label: string) {
+    const count = [...rows, ...savedRows].filter((item) => status(item) === value).length;
+    if (!count && activity !== value) return null;
+    return (
+      <Button
+        size="compact"
+        variant={activity === value ? "secondary" : "ghost-muted"}
+        aria-pressed={activity === value}
+        onClick={() => setActivity(activity === value ? null : value)}
+      >
+        <span
+          className={cn(
+            "size-1.5 rounded-full",
+            value === "running" ? "bg-primary" : "bg-warning-foreground",
+          )}
+        />
+        <span className="tabular-nums">{count}</span>
+        {label}
+      </Button>
+    );
+  }
   const configured = pages.some(([, page]) =>
     page.answer.trackers.some((t) => t.tracker === "jira" && t.configured),
   );
@@ -405,9 +362,9 @@ export function ImplementationPage({
       ]),
     ].filter(Boolean),
   );
-  async function explore(entry: ImplementationEntry) {
-    if (sessionFor(entry)) return;
-    const result = await settlePromise(() => start(entry));
+  async function run(entry: ImplementationEntry, stage?: OpenSpecStage) {
+    if (!stage && sessionFor(entry)) return;
+    const result = await settlePromise(() => (stage ? start(entry, stage) : start(entry)));
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
@@ -416,45 +373,6 @@ export function ImplementationPage({
           thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
       });
     }
-  }
-  function group(id: string, title: string, rows: readonly Ticket[]) {
-    const expanded = !collapsed[id];
-    return (
-      <section key={id} className="mb-4">
-        <h2>
-          <button
-            type="button"
-            className="flex w-full cursor-pointer items-center gap-2 py-2 text-start text-xs font-medium text-muted-foreground hover:text-foreground"
-            aria-expanded={expanded}
-            onClick={() => setCollapsed({ ...collapsed, [id]: expanded })}
-          >
-            <ChevronDownIcon className={cn("size-3 shrink-0", !expanded && "-rotate-90")} />
-            <JiraIcon className="size-3.5 shrink-0 text-primary" />
-            <span className="truncate">{title}</span>
-            <span className="tabular-nums">{rows.length}</span>
-          </button>
-        </h2>
-        {expanded && (
-          <ul className="divide-y divide-border/60">
-            {rows.map((ticket) => {
-              const entry = targets.get(ticket) ?? ticket.entry;
-              return (
-                <TicketRow
-                  key={implementationKey(ticket.entry)}
-                  entry={entry}
-                  session={sessionFor(entry)}
-                  open={() => select({ ...ticket, showAgent: false })}
-                  explore={() => {
-                    select({ ...ticket, showAgent: true });
-                    if (ticket.projects.length === 1) void explore(entry);
-                  }}
-                />
-              );
-            })}
-          </ul>
-        )}
-      </section>
-    );
   }
   return (
     <SidebarInset
@@ -468,7 +386,7 @@ export function ImplementationPage({
           projects={selected.projects}
           session={sessionFor(active)}
           showAgent={!!linked || !!selection?.showAgent}
-          explore={(entry) => void explore(entry)}
+          explore={(entry) => void run(entry)}
           back={() => {
             select(null);
             if (implementationSession) void navigate({ to: "/implementation", replace: true });
@@ -481,7 +399,28 @@ export function ImplementationPage({
               <LayersIcon className="size-4 shrink-0" />
               <span className="truncate">{gt`Implementation`}</span>
             </h1>
-            <div data-workspace-titlebar-controls className="ms-auto [-webkit-app-region:no-drag]">
+            <div
+              data-workspace-titlebar-controls
+              className="ms-auto flex items-center gap-2 [-webkit-app-region:no-drag]"
+            >
+              {!board && <IntegrationReviewSettings />}
+              <ToggleGroup
+                variant="segmented"
+                aria-label={gt`Ticket view`}
+                value={[board ? "board" : "list"]}
+                onValueChange={(next) => {
+                  if (next[0]) setBoard(next[0] === "board");
+                }}
+              >
+                <Toggle value="board" aria-label={gt`Board`}>
+                  <Columns3Icon />
+                  <span className="@max-md/implementation:hidden">{gt`Board`}</span>
+                </Toggle>
+                <Toggle value="list" aria-label={gt`List`}>
+                  <ListIcon />
+                  <span className="@max-md/implementation:hidden">{gt`List`}</span>
+                </Toggle>
+              </ToggleGroup>
               <ReviewActionButton
                 label={gt`Refresh tickets`}
                 disabled={loading}
@@ -491,22 +430,25 @@ export function ImplementationPage({
               </ReviewActionButton>
             </div>
           </WorkspacePageHeader>
-          <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6 @lg/implementation:px-8">
-            <div className="mx-auto max-w-5xl">
-              <h2 className="mb-4 text-lg font-semibold">
-                {gt`My Jira tickets`}{" "}
-                <span className="text-sm font-normal tabular-nums text-muted-foreground">
-                  {tickets.length}
-                </span>
-              </h2>
-              <div className="mb-3 flex items-center gap-3 border-b pb-3">
-                <PullRequestSearchInput
-                  value={search}
-                  onChange={setSearch}
-                  label={gt`Search tickets`}
-                  placeholder={gt`Search tickets…`}
-                  onSubmit={setSearch}
-                />
+          <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 @lg/implementation:px-5">
+            <div className={cn("mx-auto", board ? "max-w-[1540px]" : "max-w-6xl")}>
+              <div className="mb-4 flex flex-wrap items-center gap-2">
+                <div className="me-auto hidden items-center gap-2 text-xs text-muted-foreground @lg/implementation:flex">
+                  <JiraIcon className="size-4" />
+                  <h2>{gt`My Jira tickets`}</h2>
+                  <span className="tabular-nums">{tickets.length + otherSessions.length}</span>
+                </div>
+                {activityButton("running", gt`Working`)}
+                {activityButton("waiting", gt`Needs input`)}
+                <div className="min-w-32 flex-1 @lg/implementation:max-w-64">
+                  <PullRequestSearchInput
+                    value={search}
+                    onChange={setSearch}
+                    label={gt`Search tickets`}
+                    placeholder={gt`Search tickets…`}
+                    onSubmit={setSearch}
+                  />
+                </div>
                 <Select
                   items={options}
                   value={filter?.value ?? ""}
@@ -548,14 +490,28 @@ export function ImplementationPage({
                     render={<Link to="/settings/source-control" hash="issue-trackers" />}
                   >{gt`Issue trackers`}</Button>
                 </div>
-              ) : !tickets.length && !failures.size ? (
+              ) : !tickets.length && !otherSessions.length && !failures.size ? (
                 <p className="py-8 text-center text-sm text-muted-foreground">
                   {query || filter
                     ? gt`Nothing matches that.`
                     : gt`No open Jira tickets are assigned to you.`}
                 </p>
               ) : null}
-              {Object.entries(groups).map(([id, rows]) => group(id, projectOptions.get(id)!, rows))}
+              {(tickets.length > 0 || otherSessions.length > 0) && (
+                <ImplementationTickets
+                  board={board}
+                  rows={rows.filter(visible)}
+                  saved={savedRows.filter(visible)}
+                  projectName={(ticket) =>
+                    projectOptions.get(projectKey(ticket)) ?? ticket.entry.scope
+                  }
+                  open={(ticket, showAgent) => {
+                    select({ ...ticket, showAgent });
+                    if (showAgent && ticket.projects.length === 1) void run(ticket.entry);
+                  }}
+                  run={(entry, stage) => void run(entry, stage)}
+                />
+              )}
               {pages.map(
                 ([environmentId, page]) =>
                   Object.keys(issueCursorsForHost(page.nextCursors, JIRA_HOST)).length > 0 && (
@@ -573,7 +529,6 @@ export function ImplementationPage({
                     </Button>
                   ),
               )}
-              {otherSessions.length > 0 && group("saved", gt`Saved sessions`, otherSessions)}
             </div>
           </div>
         </>

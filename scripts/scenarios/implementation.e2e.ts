@@ -160,7 +160,35 @@ test(
     await t3.open("/implementation");
     const ticket = screen.getByRole("button", /Honor retry delays/);
     await expect(ticket).toBeVisible();
+    const columns = await browser.evaluate(() =>
+      Array.from(
+        document.querySelectorAll("[data-implementation-stage]"),
+        (lane) => lane.getBoundingClientRect().top,
+      ),
+    );
+    expect(columns).toHaveLength(5);
+    expect(new Set(columns).size).toBe(1);
     await app.screenshot("tickets");
+    async function dropOn(stage: string) {
+      const lane = browser.locator(`[data-implementation-stage="${stage}"]`);
+      const source = (await ticket.boundingBox())!;
+      const target = (await lane.boundingBox())!;
+      await browser.mouse.move(source.x + 22, source.y + 9);
+      await browser.mouse.down();
+      try {
+        await browser.mouse.move(source.x + 35, source.y + 9);
+        await browser.mouse.move(target.x + 30, target.y + 42);
+        await browser.mouse.move(target.x + 32, target.y + 43);
+      } finally {
+        await browser.mouse.up();
+      }
+    }
+    await dropOn("explore");
+    const chooser = screen.getByRole("dialog", "Project for OpenSpec");
+    await expect(chooser).toBeVisible();
+    await browser.keyboard.press("Escape");
+    await expect(chooser).toHaveCount(0);
+    expect(await browser.evaluate(() => sessionStorage.getItem("runs"))).toBe(null);
     await ticket.tap();
     const explore = screen.getByRole("button", "Explore", { exact: true });
     await expect(explore).toBeDisabled();
@@ -171,7 +199,16 @@ test(
     await details.getByRole("button", "Overview").tap();
     await screen.getByRole("combobox", "Project for OpenSpec").tap();
     await screen.getByRole("option", "webhooks").tap();
-    await explore.tap();
+    await expect(explore).toBeEnabled();
+    await screen.getByRole("button", "Back to tickets").tap();
+    await dropOn("explore");
+    await chooser.getByRole("button", "webhooks").tap();
+    const inStage = (stage: string) =>
+      browser
+        .locator(`[data-implementation-stage="${stage}"]`)
+        .getByRole("button", /Honor retry delays/);
+    await expect(inStage("explore")).toBeVisible();
+    await ticket.tap();
     const agent = browser.locator('aside[aria-label="OpenSpec"]');
     const proposal = agent.getByRole("button", "Create proposal");
     await expect(proposal).toBeVisible();
@@ -208,6 +245,73 @@ test(
     await agent.getByRole("button", "Close agent panel").tap();
     await expect(details).toBeVisible();
     await browser.setViewport({ width: 1440, height: 940 });
+    await screen.getByRole("button", "Back to tickets").tap();
+    await expect(inStage("propose")).toBeVisible();
+    await dropOn("apply");
+    await expect(inStage("apply")).toBeVisible();
+    const move = screen.getByRole("button", "Move PLAT-284 and run");
+    await expect(move).toBeEnabled();
+    const configure = screen.getByRole("button", "Configure integration review");
+    const settings = screen.getByRole("dialog", "Configure integration review");
+    const instructionsField = settings.getByRole("textbox", "Review instructions");
+    await configure.tap();
+    await expect(instructionsField).toBeVisible();
+    await expect(settings.getByText(/one fix attempt/)).toBeVisible();
+    const dialogVisible = await browser.evaluate(async () => {
+      const dialog = document.querySelector('[role="dialog"]')!;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await Promise.allSettled(dialog.getAnimations().map((animation) => animation.finished));
+      return getComputedStyle(dialog).opacity === "1";
+    });
+    expect(dialogVisible).toBe(true);
+    await app.screenshot("review-settings");
+    await instructionsField.fill("");
+    await expect(settings.getByRole("button", "Save")).toBeDisabled();
+    const checks =
+      "Build webhooks locally and run make integration-test with an isolated test broker.";
+    await instructionsField.fill(checks);
+    await settings.getByRole("button", "Save").tap();
+    await expect(settings).toHaveCount(0);
+    await t3.open("/implementation");
+    await expect(move).toBeEnabled();
+    await configure.tap();
+    await expect(instructionsField).toHaveValue(checks);
+    await settings.getByRole("button", "Reset to default").tap();
+    await settings.getByRole("button", "Cancel").tap();
+    await expect(settings).toHaveCount(0);
+    await dropOn("apply");
+    expect(await browser.evaluate(() => sessionStorage.getItem("runs"))).toBe("3");
+    await dropOn("review");
+    await expect(inStage("review")).toBeVisible();
+    await expect(move).toBeEnabled();
+    await app.screenshot("review-board");
+    const review = await browser.evaluate(() => sessionStorage.getItem("instructions"));
+    expect(review).toContain(checks);
+    expect(review).toContain("integration review");
+    expect(review).toContain("failed and blocked");
+    expect(review).toContain("exactly one focused repair attempt");
+    expect(await browser.evaluate(() => sessionStorage.getItem("agent"))).toBe(thread);
+    expect(await browser.evaluate(() => sessionStorage.getItem("runs"))).toBe("4");
+    await screen.getByRole("button", "List", { exact: true }).tap();
+    await expect(ticket).toBeVisible();
+    await t3.open("/implementation");
+    await expect(browser.locator("[data-implementation-stage]")).toHaveCount(0);
+    await screen.getByRole("button", "Board", { exact: true }).tap();
+    await expect(inStage("review")).toBeVisible();
+    await ticket.tap();
+    await expect(agent.getByRole("button", "Back to Apply")).toBeVisible();
+    await screen.getByRole("button", "Back to tickets").tap();
+    await move.tap();
+    await screen.getByRole("menuitem", "Archive").tap();
+    await expect(inStage("archive")).toBeVisible();
+    await expect(move).toBeEnabled();
+    expect(await browser.evaluate(() => sessionStorage.getItem("instructions"))).toContain(
+      "$openspec-archive-change",
+    );
+    expect(await browser.evaluate(() => sessionStorage.getItem("instructions"))).not.toContain(
+      checks,
+    );
+    expect(await browser.evaluate(() => sessionStorage.getItem("runs"))).toBe("5");
     await t3.open("/mission-control");
     const inbox = browser.locator("[data-control-plane-inbox]");
     await expect(inbox.getByRole("link", /Replay/)).toBeVisible();
