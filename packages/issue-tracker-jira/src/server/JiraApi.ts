@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { type IssueCommentAudience, IssueTrackerKind } from "@t3tools/contracts/issue";
+import { type IssueCommentAudience, IssueTrackerKind, JiraBoard, JiraBoardColumn } from "@t3tools/contracts/issue";
 import {
   IssueTrackerError,
   type IssueTrackerCredential,
@@ -37,6 +37,7 @@ const User = Schema.Struct({
 export type JiraUser = typeof User.Type;
 
 const Status = Schema.Struct({
+  id: Schema.optional(Schema.String),
   name: Schema.String,
   statusCategory: Schema.optional(Schema.NullOr(Schema.Struct({ key: Schema.String }))),
 });
@@ -191,7 +192,14 @@ export class JiraApi extends Context.Service<
       ReadonlyArray<{ readonly key: string; readonly name: string }>,
       IssueTrackerError
     >;
+    readonly boards: (
+      project: string,
+    ) => Effect.Effect<ReadonlyArray<JiraBoard>, IssueTrackerError>;
+    readonly columns: (
+      boardId: number,
+    ) => Effect.Effect<ReadonlyArray<JiraBoardColumn>, IssueTrackerError>;
     readonly search: (input: {
+      readonly boardId?: number | undefined;
       readonly jql: string;
       readonly limit: number;
       readonly pageToken?: string | undefined;
@@ -391,6 +399,36 @@ export const make = Effect.gen(function* () {
       ).pipe(Effect.map((page) => page.values)),
     ).pipe(Effect.map((page) => page.items));
 
+  const boards = Effect.fn("JiraApi.boards")(function* (project: string) {
+    const choices: JiraBoard[] = [];
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const batch = yield* send(
+        "boards",
+        Schema.Struct({ values: Schema.Array(JiraBoard), isLast: Schema.Boolean }),
+        {
+          method: "GET",
+          path: "/rest/agile/1.0/board",
+          query: { projectKeyOrId: project, startAt: choices.length, maxResults: PAGE },
+        },
+      );
+      choices.push(...batch.values);
+      if (batch.isLast || !batch.values.length) break;
+    }
+    return choices;
+  });
+
+  const columns: JiraApi["Service"]["columns"] = (boardId) =>
+    send(
+      "columns",
+      Schema.Struct({
+        columnConfig: Schema.Struct({ columns: Schema.Array(JiraBoardColumn) }),
+      }),
+      {
+        method: "GET",
+        path: `/rest/agile/1.0/board/${boardId}/configuration`,
+      },
+    ).pipe(Effect.map((config) => config.columnConfig.columns));
+
   const search: JiraApi["Service"]["search"] = (input) =>
     send(
       "search",
@@ -398,16 +436,27 @@ export const make = Effect.gen(function* () {
         issues: Schema.Array(Issue),
         nextPageToken: Schema.optional(Schema.NullOr(Schema.String)),
       }),
-      {
-        method: "POST",
-        path: "/rest/api/3/search/jql",
-        body: {
-          jql: input.jql,
-          maxResults: input.limit,
-          fields: ISSUE_FIELDS,
-          ...(input.pageToken === undefined ? {} : { nextPageToken: input.pageToken }),
-        },
-      },
+      input.boardId !== undefined
+        ? {
+            method: "GET",
+            path: `/rest/software/1.0/board/${input.boardId}/issue`,
+            query: {
+              jql: input.jql,
+              maxResults: input.limit,
+              fields: ISSUE_FIELDS.join(","),
+              nextPageToken: input.pageToken,
+            },
+          }
+        : {
+            method: "POST",
+            path: "/rest/api/3/search/jql",
+            body: {
+              jql: input.jql,
+              maxResults: input.limit,
+              fields: ISSUE_FIELDS,
+              ...(input.pageToken === undefined ? {} : { nextPageToken: input.pageToken }),
+            },
+          },
     ).pipe(
       Effect.map((page) => ({ issues: page.issues, nextPageToken: page.nextPageToken ?? null })),
     );
@@ -562,6 +611,8 @@ export const make = Effect.gen(function* () {
     origin: storedSite("origin").pipe(Effect.map((site) => site.origin)),
     myself,
     projects,
+    boards,
+    columns,
     search,
     getIssue,
     getComments,

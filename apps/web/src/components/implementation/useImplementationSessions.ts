@@ -48,6 +48,7 @@ const Handle = Schema.Struct({
   entry: Schema.Struct({ ...IssueListEntry.fields, environmentId: EnvironmentId }),
   threadId: ThreadId,
   stage: Schema.Literals(openSpecStages),
+  change: Schema.optional(Schema.String),
   messageId: MessageId,
   sequence: Schema.optional(Schema.Number),
   previousRunId: Schema.optional(Schema.String),
@@ -59,6 +60,7 @@ type Handle = typeof Handle.Type;
 export interface ImplementationSession {
   readonly threadRef: ScopedThreadRef;
   readonly stage: OpenSpecStage;
+  readonly change?: string | undefined;
   readonly status: "starting" | ReturnType<typeof implementationStatus>;
   readonly label: string;
   readonly messageId: MessageId;
@@ -143,7 +145,7 @@ export function useSendOpenSpecStage() {
         messageId,
         dispatchMode: { type: "start_immediately" },
         attachments: [],
-        text: openSpecPrompt(stage, url, reviewInstructions),
+        text: openSpecPrompt(stage, url, reviewInstructions, handle.change),
       },
     });
     // After a lost reply the environment may already have started. Leave the thread reachable.
@@ -224,10 +226,16 @@ export function useImplementationSessions() {
     const handle = pending ?? (byKey.has(key) ? handles[key] : undefined);
     if (!handle) return undefined;
     const { threadId, stage, messageId, sequence } = handle;
-    const status = pending ? "starting" : (byKey.get(key) ?? "unknown");
+    // Keep the existing chat mounted while a board move dispatches its next step.
+    const status = pending
+      ? byKey.has(key)
+        ? "running"
+        : "starting"
+      : (byKey.get(key) ?? "unknown");
     return {
       threadRef: scopeThreadRef(entry.environmentId, threadId),
       stage,
+      change: handle.change,
       messageId,
       sequence,
       status,
@@ -235,7 +243,11 @@ export function useImplementationSessions() {
     };
   }
 
-  async function start(entry: ImplementationEntry, stage: OpenSpecStage = "explore") {
+  async function start(
+    entry: ImplementationEntry,
+    stage: OpenSpecStage = "explore",
+    change?: string,
+  ) {
     const { environmentId, projectId, tracker, host, scope, key } = entry;
     const id = implementationKey(entry);
     if (registry.get(startingAtom).has(id)) return;
@@ -263,6 +275,7 @@ export function useImplementationSessions() {
       threadId,
       messageId: newMessageId(),
       stage,
+      change: change ?? current?.change,
       startedAt: Date.now(),
     };
     setStarting((rows) => new Map(rows).set(id, handle));

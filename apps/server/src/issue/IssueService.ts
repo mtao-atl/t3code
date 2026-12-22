@@ -31,6 +31,7 @@ import {
   type IssueListInput,
   type IssueListProjectError,
   type IssueListResult,
+  type JiraBoard,
   type IssueReactionInput,
   type IssueRef,
   type IssueScopeRef,
@@ -514,6 +515,13 @@ const make = Effect.gen(function* () {
     >();
     for (const project of supported) {
       if (host !== undefined && project.host !== host) continue;
+      if (
+        input.jiraBoard &&
+        (project.tracker !== "jira" ||
+          project.project.id !== input.projectId ||
+          project.scope !== input.jiraBoard.scope)
+      )
+        continue;
       const key = listCursorKey(project);
       const first = scopes.get(key);
       if (!first) scopes.set(key, project);
@@ -527,6 +535,8 @@ const make = Effect.gen(function* () {
     const viewers = new Map<string, string>();
     const trackers = new Map<string, IssueTrackerSummary>();
     const slices: ListSlice<IssueListEntry>[] = [];
+    const boards = new Map<string, readonly JiraBoard[]>();
+    let jiraColumns: IssueListResult["jiraColumns"];
     const errors: IssueListProjectError[] = [];
     const nextCursors: Record<string, string> = {};
 
@@ -602,6 +612,10 @@ const make = Effect.gen(function* () {
                 host: project.host,
                 scope: project.scope,
                 state: input.state,
+                ...(input.includeJiraBoards && cursor === undefined && project.tracker === "jira"
+                  ? { includeJiraBoards: true }
+                  : {}),
+                ...(input.jiraBoard ? { jiraBoardId: input.jiraBoard.id } : {}),
                 limit,
                 query: input.query,
                 labels: input.labels,
@@ -630,6 +644,8 @@ const make = Effect.gen(function* () {
             return;
           }
           usable.add(project.host);
+          if (page.success.jiraBoards) boards.set(key, page.success.jiraBoards);
+          if (page.success.jiraColumns) jiraColumns = page.success.jiraColumns;
           slices.push({
             key,
             from,
@@ -672,6 +688,7 @@ const make = Effect.gen(function* () {
       limit: input.cutToLimit === true ? limit : undefined,
       idOf: (entry) => entry.key,
       compare: (a, b) => {
+        if (input.jiraBoard) return 0;
         const aTime = parseSortTime(a[sortField]);
         const bTime = parseSortTime(b[sortField]);
         if (aTime !== bTime) return bTime > aTime ? 1 : -1;
@@ -682,12 +699,15 @@ const make = Effect.gen(function* () {
     return {
       viewers: Object.fromEntries(viewers),
       trackers: [...trackers.values()],
+      ...(jiraColumns ? { jiraColumns } : {}),
       entries: merged.rows,
       errors,
       nextCursors,
       scopes: [...scopes].map(([key, project]) => {
         const others = additionalProjects.get(key);
+        const jiraBoards = boards.get(key);
         return {
+          ...(jiraBoards ? { jiraBoards } : {}),
           projectId: project.project.id,
           tracker: project.tracker,
           host: project.host,
@@ -920,6 +940,7 @@ const make = Effect.gen(function* () {
             scope: project.scope,
             key: input.key,
             state: input.state,
+            ...(input.jiraTransition ? { jiraTransition: input.jiraTransition } : {}),
           })
           .pipe(
             Effect.mapError(toIssueError("setState")),

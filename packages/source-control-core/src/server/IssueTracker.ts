@@ -18,6 +18,9 @@ import {
   type IssueListSort,
   type IssueLinkedPullRequest,
   type IssueListState,
+  type IssueSetStateInput,
+  type JiraBoard,
+  type JiraBoardColumn,
   type IssueReaction,
   type IssueReactionContent,
   type IssueSummary,
@@ -78,6 +81,8 @@ export type TrackerIssueSummary = Omit<IssueSummary, "tracker" | "host" | "scope
 export type TrackerIssueLink = Pick<TrackerIssueSummary, "title" | "url" | "displayKey">;
 
 export interface TrackerIssuePage {
+  readonly jiraBoards?: ReadonlyArray<JiraBoard>;
+  readonly jiraColumns?: ReadonlyArray<JiraBoardColumn>;
   readonly items: ReadonlyArray<TrackerIssueSummary>;
   /** Where the next slice starts, or null once the tracker has nothing more. Opaque. */
   readonly nextCursor: string | null;
@@ -123,6 +128,8 @@ export interface IssueTrackerApi {
     input: IssueScopeTarget &
       IssueInvolvementFilter & {
         readonly state: IssueListState;
+        readonly includeJiraBoards?: boolean | undefined;
+        readonly jiraBoardId?: number | undefined;
         readonly limit: number;
         /** Free text as the tracker understands it; ignored by a tracker without `search`. */
         readonly query?: string | undefined;
@@ -197,7 +204,7 @@ export interface IssueTrackerApi {
    * name comes from a client, so the tracker is what proves it.
    */
   readonly setState?: (
-    input: IssueTarget & { readonly state: string },
+    input: IssueTarget & Pick<IssueSetStateInput, "state" | "jiraTransition">,
   ) => Effect.Effect<void, IssueTrackerError>;
 
   /**

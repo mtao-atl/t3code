@@ -58,6 +58,11 @@ export type IssueStateCategory = typeof IssueStateCategory.Type;
 export const IssueState = Schema.Struct({
   category: IssueStateCategory,
   name: TrimmedNonEmptyString,
+  /** Jira boards map columns to status IDs. Several moves can reach a single status. */
+  id: Schema.optionalKey(TrimmedNonEmptyString),
+  transitions: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, name: TrimmedNonEmptyString })),
+  ),
   /** How a closed state ended, where the tracker says: `completed`, or its word for not done. */
   closeReason: Schema.optional(TrimmedNonEmptyString),
 });
@@ -330,6 +335,15 @@ export type IssueListCursors = typeof IssueListCursors.Type;
 
 export const ISSUE_LIST_MAX_EXCLUDED_PROJECTS = 1_000;
 
+export const JiraBoard = Schema.Struct({ id: PositiveInt, name: TrimmedNonEmptyString });
+export type JiraBoard = typeof JiraBoard.Type;
+
+export const JiraBoardColumn = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  statuses: Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString })),
+});
+export type JiraBoardColumn = typeof JiraBoardColumn.Type;
+
 export const IssueListInput = Schema.Struct({
   state: IssueListState,
   involvement: Schema.optional(IssueInvolvement),
@@ -358,6 +372,10 @@ export const IssueListInput = Schema.Struct({
   assignee: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(320))),
   /** Absent means `updated`. */
   sort: Schema.optional(IssueListSort),
+  /** Discover boards only for the Implementation board picker. */
+  includeJiraBoards: Schema.optional(Schema.Boolean),
+  /** Read one linked project's board in Jira rank order. */
+  jiraBoard: Schema.optional(Schema.Struct({ scope: TrimmedNonEmptyString, id: PositiveInt })),
 });
 export type IssueListInput = typeof IssueListInput.Type;
 
@@ -381,6 +399,7 @@ export const IssueListProjectError = Schema.Struct({
 export type IssueListProjectError = typeof IssueListProjectError.Type;
 
 export const IssueListResult = Schema.Struct({
+  jiraColumns: Schema.optionalKey(Schema.Array(JiraBoardColumn)),
   /** The signed-in account per host that involvement compared against. Empty for `all`. */
   viewers: Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString),
   trackers: Schema.Array(IssueTrackerSummary),
@@ -397,6 +416,7 @@ export const IssueListResult = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         ...IssueScopeRef.fields,
+        jiraBoards: Schema.optionalKey(Schema.Array(JiraBoard)),
         /** Other projects sharing this account and scope. A ticket can be implemented in any of them. */
         additionalProjects: Schema.optionalKey(
           Schema.Array(
@@ -462,6 +482,14 @@ export const IssueSetStateInput = Schema.Struct({
   ...IssueRef.fields,
   /** The name of one of the issue's `states`. */
   state: TrimmedNonEmptyString,
+  /** Revalidate the exact Jira move that was confirmed, including the starting status. */
+  jiraTransition: Schema.optionalKey(
+    Schema.Struct({
+      id: TrimmedNonEmptyString,
+      from: TrimmedNonEmptyString,
+      to: TrimmedNonEmptyString,
+    }),
+  ),
 });
 export type IssueSetStateInput = typeof IssueSetStateInput.Type;
 

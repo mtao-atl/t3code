@@ -91,6 +91,7 @@ function iso(value: string): string {
 const isClosed = (status: JiraApi.JiraStatus) => status.statusCategory?.key === "done";
 
 const toState = (status: JiraApi.JiraStatus): IssueState => ({
+  ...(status.id ? { id: status.id } : {}),
   category: isClosed(status) ? "closed" : "open",
   name: status.name,
 });
@@ -215,7 +216,18 @@ function toStates(issue: JiraApi.JiraIssue): IssueState[] {
     const index = CATEGORY_ORDER.indexOf(status.statusCategory?.key ?? "");
     return index === -1 ? 1 : index;
   };
-  return [...byName.values()].toSorted((a, b) => rank(a) - rank(b)).map(toState);
+  return [...byName.values()]
+    .toSorted((a, b) => rank(a) - rank(b))
+    .map((status) => ({
+      ...toState(status),
+      ...(status.id
+        ? {
+            transitions: transitions
+              .filter((move) => move.to.id === status.id)
+              .map(({ id, name }) => ({ id, name })),
+          }
+        : {}),
+    }));
 }
 
 function toComment(comment: JiraApi.JiraComment, issueUrl: string): IssueComment {
@@ -446,17 +458,39 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
                     ? `(text ~ ${quoted(input.query)} OR key = ${quoted(`${project}-${reference[1]}`)})`
                     : `text ~ ${quoted(input.query)}`,
                 ]),
-          ].join(" AND ") + ` ORDER BY ${input.sort === "created" ? "created" : "updated"} DESC`;
+          ].join(" AND ") +
+          (input.jiraBoardId === undefined
+            ? ` ORDER BY ${input.sort === "created" ? "created" : "updated"} DESC`
+            : "");
         const run = (withReference: boolean) =>
-          jira.search({ jql: jql(withReference), limit: input.limit, pageToken: input.cursor });
-        const page = yield* run(true).pipe(
+          jira.search({
+            jql: jql(withReference),
+            limit: input.limit,
+            pageToken: input.cursor,
+            boardId: input.jiraBoardId,
+          });
+        const search = run(true).pipe(
           // Jira refuses the whole query over a key that names no issue.
           Effect.catchIf(
             (error) => reference !== null && error.reason === "failed",
             () => run(false),
           ),
         );
+        const [page, jiraBoards, jiraColumns] = yield* Effect.all(
+          [
+            search,
+            input.includeJiraBoards && input.cursor === undefined
+              ? jira.boards(project).pipe(Effect.orElseSucceed(() => undefined))
+              : Effect.undefined,
+            input.jiraBoardId !== undefined && input.cursor === undefined
+              ? jira.columns(input.jiraBoardId)
+              : Effect.undefined,
+          ],
+          { concurrency: 3 },
+        );
         return {
+          ...(jiraBoards ? { jiraBoards } : {}),
+          ...(jiraColumns ? { jiraColumns } : {}),
           items: page.issues.map((issue) => toSummary(issue, origin)),
           nextCursor: page.nextPageToken,
         };
@@ -590,6 +624,22 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
       setState: Effect.fn("JiraIssueTracker.setState")(function* (input) {
         const key = yield* requireProjectKey("setState", input);
         const issue = yield* jira.getIssue(key);
+        const confirmed = input.jiraTransition;
+        if (confirmed) {
+          const move = issue.transitions?.find((transition) => transition.id === confirmed.id);
+          if (
+            issue.fields.status.id !== confirmed.from ||
+            move?.to.id !== confirmed.to ||
+            move.to.name !== input.state
+          ) {
+            return yield* JiraApi.fail(
+              "setState",
+              "failed",
+              "This Jira transition is no longer available. Refresh the board and try again.",
+            );
+          }
+          return yield* jira.transition(key, move.id);
+        }
         if (issue.fields.status.name === input.state) return;
         const transitions = issue.transitions ?? [];
         // A move's own name picks one of several that reach the same status (Resolve, Cancel).

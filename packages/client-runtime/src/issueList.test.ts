@@ -55,6 +55,22 @@ describe("continueIssuePage", () => {
   const firstPageFailure = { projectId: "web" as ProjectId, projectTitle: "web", message: "boom" };
   const cursors = { "github.com acme/api": "c1", "linear.app ENG": "l1" };
 
+  it("keeps Jira rank over update times when appending another board page", () => {
+    const first = hold(
+      answer({
+        jiraColumns: [{ name: "Building", statuses: [{ id: "3" }] }],
+        entries: [entry({ key: "ENG-2" })],
+      }),
+    );
+    const page = continueIssuePage(
+      first,
+      answer({
+        entries: [entry({ key: "ENG-1", updatedAt: "2026-10-02T00:00:00.000Z" })],
+      }),
+    );
+    expect(page.entries.map((e) => e.key)).toEqual(["ENG-2", "ENG-1"]);
+  });
+
   it("drops a continuation's error once a retry of the same cursors works", () => {
     const first = hold(answer({ errors: [firstPageFailure], nextCursors: cursors }));
     const failed = continueIssuePage(

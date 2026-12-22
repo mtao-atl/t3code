@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react";
 import {
   canMoveOpenSpecTicket,
   implementationStatus,
+  isOpenSpecChange,
 } from "@t3tools/client-runtime/implementation";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -36,6 +37,7 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { environmentProjects } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import { OpenSpecPanel } from "./OpenSpecPanel";
+import { TicketBoard } from "./TicketBoard";
 import { useImplementationSessions, type ImplementationEntry } from "./useImplementationSessions";
 
 const entry: ImplementationEntry = {
@@ -65,9 +67,22 @@ function Ticket({ ticket }: { ticket: ImplementationEntry }) {
   const [error, setError] = useState("");
   if (session)
     return (
-      <OpenSpecPanel entry={ticket} session={session}>
-        <span>{session.threadRef.threadId}</span>
-      </OpenSpecPanel>
+      <>
+        <TicketBoard
+          rows={[]}
+          current={{ entry: ticket, projects: [], session }}
+          open={() => {}}
+          canStart
+          run={(item, stage) =>
+            void start(item, stage, stage === "apply" ? "api-42-local" : undefined).catch((e) =>
+              setError(e.message),
+            )
+          }
+        />
+        <OpenSpecPanel entry={ticket} session={session}>
+          <span>{session.threadRef.threadId}</span>
+        </OpenSpecPanel>
+      </>
     );
   return (
     <>
@@ -82,6 +97,13 @@ function Ticket({ ticket }: { ticket: ImplementationEntry }) {
     </>
   );
 }
+
+it("limits proposal choices to active local change names", () => {
+  expect(
+    ["archive", "../other", "a/b", "", "nested\\path", "a\nfoo"].filter(isOpenSpecChange),
+  ).toEqual([]);
+  expect(isOpenSpecChange("api-42-retry")).toBe(true);
+});
 
 it("locks stale and waiting runs and shows only explicit integration verdicts from the agent", () => {
   const shell = makeThreadFixture({
@@ -151,9 +173,8 @@ it("keeps one agent per site and retries a failed proposal before Apply, includi
       } as const),
     ),
   );
-  using _shell = vi
-    .spyOn(environmentThreadShells, "quietThreadShellAtom")
-    .mockReturnValue(Atom.make(null));
+  const shell = Atom.make<ReturnType<typeof makeThreadFixture> | null>(null);
+  using _shell = vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shell);
   const state = Atom.make<EnvironmentThreadState>(EMPTY_ENVIRONMENT_THREAD_STATE);
   using _detail = vi.spyOn(environmentThreadDetails, "stateAtom").mockReturnValue(state);
   const registry = AtomRegistry.make({
@@ -163,6 +184,7 @@ it("keeps one agent per site and retries a failed proposal before Apply, includi
     ],
   });
   registry.mount(state);
+  registry.mount(shell);
   registry.mount(serverEnvironment.configValueAtom(entry.environmentId));
   registry.mount(environmentProjects.projectAtom(entry));
   const view = (ticket = entry) => (
@@ -179,6 +201,35 @@ it("keeps one agent per site and retries a failed proposal before Apply, includi
       status,
       completedAt: projection.updatedAt,
     } as OrchestrationV2Run;
+    const finished = makeThreadFixture({
+      latestRun: {
+        runId: RunId.make("test-" + ordinal),
+        status,
+        requestedAt: null,
+        startedAt: null,
+        completedAt: entry.updatedAt,
+        assistantMessageId: null,
+      },
+    });
+    await act(() =>
+      registry.set(
+        shell,
+        ordinal === 5
+          ? {
+              ...finished,
+              source: {
+                ...finished.source,
+                latestVisibleMessage: {
+                  id: MessageId.make("outcome"),
+                  role: "assistant",
+                  text: "Review blocked",
+                  updatedAt: projection.updatedAt,
+                },
+              },
+            }
+          : finished,
+      ),
+    );
     await act(() =>
       registry.set(state, {
         ...EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -224,20 +275,20 @@ it("keeps one agent per site and retries a failed proposal before Apply, includi
     await screen.rerender(view());
     await expect.element(screen.getByText(threadId)).toBeVisible();
     dispatch.mockReturnValue(Effect.succeed({ sequence: 2 }));
-    await button("Create proposal").click();
+    const move = (stage: string) => button("Move API-42 to " + stage + " and run");
     await expect.element(button("Create proposal")).not.toBeInTheDocument();
-    await expect.element(button("Apply change")).not.toBeInTheDocument();
+    await move("Propose").click();
+    await expect.element(move("Apply")).toBeDisabled();
     await complete(2, "failed");
     await expect.element(button("Retry")).toBeVisible();
-    await expect.element(button("Apply change")).not.toBeInTheDocument();
     dispatch.mockReturnValue(Effect.succeed({ sequence: 3 }));
     await button("Retry").click();
     await complete(3, "completed");
     dispatch.mockReturnValue(Effect.succeed({ sequence: 4 }));
-    await button("Apply change").click();
+    await move("Apply").click();
     await complete(4, "completed");
     dispatch.mockReturnValue(Effect.succeed({ sequence: 5 }));
-    await button("Start review").click();
+    await move("Review").click();
     const review = dispatch.mock.calls[4]?.[1].input;
     if (review?.type !== "message.dispatch") throw new Error("Missing review");
     expect(review.text).toContain("Build the affected service locally");
@@ -248,20 +299,29 @@ it("keeps one agent per site and retries a failed proposal before Apply, includi
     expect(review.text).toContain("Never start a second repair");
     expect(review.text).toContain("stop and report the blocker");
     expect(review.text).toContain("OpenSpec requirements");
+    expect(review.text).toContain("openspec/changes/api-42-local/");
+    expect(review.text).toContain("Never require a pull request, merge into main");
     expect(review.text).not.toContain(entry.title);
     await complete(5, "completed");
-    await expect.element(button("Back to Apply")).toBeVisible();
+    await expect.element(move("Apply")).toBeEnabled();
+    await expect.element(button("Retry")).toBeVisible();
     dispatch.mockReturnValueOnce(Effect.interrupt);
-    await button("Archive change").click();
+    await move("Archive").click();
     await expect.element(button("Retry")).toBeVisible();
     dispatch.mockReturnValue(Effect.succeed({ sequence: 6 }));
     await button("Retry").click();
     await complete(7, "completed");
-    await expect.element(button("Explore again")).toBeVisible();
+    await expect.element(move("Explore")).toBeEnabled();
     const steps = dispatch.mock.calls.map(([, target]) => target.input);
     expect(steps[1]).toMatchObject({ text: expect.stringContaining("proposal.md") });
     expect(steps[3]).toMatchObject({ text: expect.stringContaining("tasks.md") });
+    expect(steps[3]).toMatchObject({
+      text: expect.stringContaining("I approve this ticket's proposal locally"),
+    });
     expect(steps[5]).toMatchObject({ text: expect.stringContaining("openspec/changes/archive/") });
+    expect(steps[5]).toMatchObject({
+      text: expect.stringContaining("including any blocked or failed review"),
+    });
     expect(steps[6]).toEqual(steps[5]);
     expect(steps).toMatchObject(
       [

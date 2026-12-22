@@ -210,6 +210,51 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect("discovers boards and reads assigned issues in board rank and configured columns", () =>
+    Effect.gen(function* () {
+      const columns = [
+        { name: "Queue", statuses: [{ id: "1" }, { id: "2" }] },
+        { name: "Review", statuses: [{ id: "3" }] },
+      ];
+      const { tracker, requests } = fakeJira({
+        "POST /rest/api/3/search/jql": () => ({ issues: [] }),
+        "GET /rest/agile/1.0/board": ({ query }) => {
+          expect(query.get("projectKeyOrId")).toBe("ENG");
+          return query.get("startAt") === "0"
+            ? { isLast: false, values: [{ id: 7, name: "Team" }] }
+            : { isLast: true, values: [{ id: 9, name: "Support" }] };
+        },
+        "GET /rest/agile/1.0/board/9/configuration": () => ({ columnConfig: { columns } }),
+        "GET /rest/software/1.0/board/9/issue": ({ query }) => {
+          expect(query.get("jql")).toBe('project = "ENG" AND assignee = currentUser()');
+          expect(query.get("fields")).toContain("status");
+          return query.has("nextPageToken")
+            ? { issues: [] }
+            : {
+                issues: [issue("ENG-2", { status: { ...TODO, id: "2" } })],
+                nextPageToken: "later",
+              };
+        },
+      });
+      const api = yield* tracker;
+      const listing = yield* api.listIssues({ ...listInput, includeJiraBoards: true });
+      expect(listing.jiraBoards?.map((board) => board.id)).toEqual([7, 9]);
+      const input = {
+        ...listInput,
+        state: "all",
+        involvement: "assigned",
+        jiraBoardId: 9,
+      } as const;
+      const first = yield* api.listIssues(input);
+      expect(first.jiraColumns).toEqual(columns);
+      expect(first.items[0]?.state.id).toBe("2");
+      const rest = yield* api.listIssues({ ...input, cursor: first.nextCursor! });
+      expect(rest.nextCursor).toBeNull();
+      expect(requests.at(-1)?.query.get("nextPageToken")).toBe("later");
+      expect(requests.filter((r) => r.path.endsWith("/configuration"))).toHaveLength(1);
+    }),
+  );
+
   it.effect("reads an issue with the moves its workflow offers and what the account may do", () =>
     Effect.gen(function* () {
       const { tracker } = fakeJira({
@@ -350,11 +395,11 @@ describe("JiraIssueTracker", () => {
         "GET /rest/api/3/issue/ENG-7": () =>
           issue(
             "ENG-7",
-            {},
+            { status: { ...IN_PROGRESS, id: "3" } },
             {
               transitions: [
-                { id: "31", name: "Finish", to: DONE },
-                { id: "41", name: "Cancel", to: DONE },
+                { id: "31", name: "Finish", to: { ...DONE, id: "4" } },
+                { id: "41", name: "Cancel", to: { ...DONE, id: "4" } },
               ],
             },
           ),
@@ -368,6 +413,16 @@ describe("JiraIssueTracker", () => {
       expect(ambiguous.detail).toContain('"Finish", "Cancel"');
       yield* api.setState({ ...target, key: "ENG-7", state: "Finish" });
       expect(requests.at(-1)?.body).toEqual({ transition: { id: "31" } });
+      const move = { ...target, key: "ENG-7", state: "Done" };
+      yield* api.setState({ ...move, jiraTransition: { id: "41", from: "3", to: "4" } });
+      expect(requests.at(-1)?.body).toEqual({ transition: { id: "41" } });
+      for (const jiraTransition of [
+        { id: "41", from: "2", to: "4" },
+        { id: "41", from: "3", to: "5" },
+      ]) {
+        yield* api.setState({ ...move, jiraTransition }).pipe(Effect.flip);
+      }
+      expect(requests.filter((r) => r.method === "POST")).toHaveLength(2);
 
       const refused = yield* api
         .setState({ ...target, key: "ENG-7", state: "To Do" })

@@ -29,6 +29,7 @@ import type {
   IssueListEntry,
   IssueReaction,
   IssueRef,
+  IssueState,
 } from "@t3tools/contracts/issue";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { parseUrl } from "@t3tools/shared/url";
@@ -515,6 +516,7 @@ export function IssueDetailPanel({
   threadRef = null,
   listEntry = null,
   tabbed = false,
+  onRequestStateChange,
   onSelectPullRequest,
   onSelectIssue,
 }: {
@@ -525,6 +527,7 @@ export function IssueDetailPanel({
   /** The list row this issue was opened from, shown until the detail arrives. */
   listEntry?: IssueListEntry | null;
   tabbed?: boolean;
+  onRequestStateChange?: (from: IssueState, to: { id: string; name: string }) => void;
   threadRef?: ScopedThreadRef | null;
   /** Opens a linked change request beside this one; absent, the link goes to the host. */
   onSelectPullRequest?: ((reference: PullRequestRef) => void) | undefined;
@@ -637,7 +640,9 @@ export function IssueDetailPanel({
   const canLabel = access.labels;
   const canAssign = access.assignees;
   const canReact = access.react;
-  const otherStates = access.states;
+  const otherStates = onRequestStateChange
+    ? access.states.filter((state) => detail.state.id && state.id)
+    : access.states;
   const tracker = issueTrackerPresentation(detail.tracker);
   const currentState = issueStatePresentation(detail.state);
 
@@ -755,7 +760,14 @@ export function IssueDetailPanel({
           {otherStates.map((state) => {
             const presentation = issueStatePresentation(state);
             return (
-              <MenuItem key={state.name} onClick={() => void moveTo(state.name)}>
+              <MenuItem
+                key={state.name}
+                onClick={() => {
+                  if (onRequestStateChange && state.id) {
+                    onRequestStateChange(detail.state, { id: state.id, name: state.name });
+                  } else void moveTo(state.name);
+                }}
+              >
                 <presentation.Icon
                   aria-hidden
                   className={cn("size-3.5 shrink-0", presentation.toneClassName)}

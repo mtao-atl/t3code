@@ -324,15 +324,25 @@ it("shows the Jira ticket and requires an explicit OpenSpec project for a shared
     search: { prUrl, environmentId, projectId: other.projectId },
   });
   await explore.click();
-  expect(state.explore).toHaveBeenCalledWith({ ...ticket, ...other, environmentId });
-  await screen.getByRole("button", { name: "Back to tickets" }).click();
-  await expect.element(screen.getByText("Retry webhooks")).toBeVisible();
+  expect(state.explore).toHaveBeenCalledWith(
+    { ...ticket, ...other, environmentId },
+    undefined,
+    undefined,
+  );
+  await screen.getByRole("button", { name: "Back to boards" }).click();
+  const stage = screen.getByRole("region", { name: "Explore", exact: true });
+  const jira = screen.getByRole("region", { name: "My Jira tickets" });
+  await expect.element(stage.getByText("Retry webhooks")).toBeVisible();
+  await expect.element(jira.getByText("Retry webhooks")).toBeVisible();
   await expect.element(screen.getByText("Saved sessions")).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Open OpenSpec for PLAT-284" }).click();
+  await stage.getByRole("button", { name: "Open OpenSpec for PLAT-284" }).click();
   await expect.element(screen.getByRole("heading", { name: "OpenSpec" })).toBeVisible();
   await expect.element(screen.getByText(other.projectTitle, { exact: true })).toBeVisible();
   await screen.getByRole("button", { name: "Close agent panel" }).click();
   await screen.getByRole("button", { name: "OpenSpec", exact: true }).click();
+  await screen.getByRole("button", { name: "Back to boards" }).click();
+  await jira.getByRole("button", { name: "Open OpenSpec for PLAT-284" }).click();
+  await expect.element(screen.getByText(other.projectTitle, { exact: true })).toBeVisible();
   expect(state.explore).toHaveBeenCalledTimes(1);
 });
 

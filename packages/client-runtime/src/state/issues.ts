@@ -158,19 +158,20 @@ export function issueEntryKey(
 /**
  * Lay a continuation page over the rows already held. A page only covers the scopes it was asked
  * to continue, so rows from other scopes stay; a row the page repeats replaces the held one, so a
- * title or state that moved between reads shows the newer words. Order stays newest-updated first,
- * which is how every tracker hands them over.
+ * title or state that moved between reads shows the newer words. A single board already comes
+ * in rank order, including across pages.
  */
 export function mergeIssueListPage(
   held: ReadonlyArray<IssueListEntry>,
   page: ReadonlyArray<IssueListEntry>,
+  ranked = false,
 ): ReadonlyArray<IssueListEntry> {
   if (held.length === 0) return page;
   if (page.length === 0) return held;
   const byKey = new Map<string, IssueListEntry>();
   for (const entry of held) byKey.set(issueEntryKey(entry), entry);
   for (const entry of page) byKey.set(issueEntryKey(entry), entry);
-  if (byKey.size < 2) return [...byKey.values()];
+  if (ranked || byKey.size < 2) return [...byKey.values()];
   return Array.from(byKey.values(), (entry) => ({
     entry,
     updatedAt: Date.parse(entry.updatedAt),

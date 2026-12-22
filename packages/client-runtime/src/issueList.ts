@@ -209,7 +209,7 @@ export function continueIssuePage(
   return {
     list: page.list,
     answer: page.answer,
-    entries: mergeIssueListPage(page.entries, next.entries),
+    entries: mergeIssueListPage(page.entries, next.entries, page.answer.jiraColumns !== undefined),
     errors: [...page.answer.errors, ...moreErrors.flatMap((more) => more.errors)],
     moreErrors,
     nextCursors: {
