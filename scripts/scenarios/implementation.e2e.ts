@@ -16,11 +16,16 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("webhooks", {
-      "openspec/changes/plat-284-retry/preview.md": "Ignore this unrelated file.",
+      "openspec/changes/plat-284-retry/.openspec.yaml": "schema: spec-driven",
+      "openspec/changes/plat-284-retry/design.md": "# Queue design\n\nUse scheduled delivery.",
+      "openspec/changes/plat-284-retry/tasks.md": "- [ ] Honor the delay\n- [x] Verify the parser",
+      "openspec/changes/plat-284-retry/specs/delivery/spec.md": "# Delivery behavior",
+      "openspec/changes/plat-284-retry/specs/worker/spec.md": "# Worker behavior",
+      "openspec/changes/plat-284-retry/notes.txt": "Additional test notes",
       "openspec/changes/plat-284-retry/proposal.md":
         "# Respect server delays\n\nHonor **Retry-After** in webhook delivery.",
       "openspec/changes/plat-2840-unrelated/proposal.md": "# Unrelated proposal",
-      "openspec/changes/archive/old/proposal.md": "# Archived",
+      "openspec/changes/archive/2026-12-22-plat-284-retry/proposal.md": "# Archived retry proposal",
     });
     const template = await t3.thread({ project, title: "Replay", messages: ["Start"] });
     const projectId = await runPromise(
@@ -378,6 +383,42 @@ test(
     await expect(reader.getByText("Unrelated proposal")).toHaveCount(0);
     await expect(agent).toBeVisible();
     await app.screenshot("proposal");
+    const approve = reader.getByRole("button", "Approve and apply");
+    await reader.getByRole("button", "design.md").tap();
+    await expect(reader.getByRole("heading", "Queue design")).toBeVisible();
+    await expect(approve).toHaveCount(0);
+    await reader.getByRole("button", "tasks.md").tap();
+    await expect(reader.getByText(/Honor the delay/)).toBeVisible();
+    const tree = reader.getByRole("navigation", "Files");
+    const specs = tree.getByRole("button", "specs");
+    await expect(tree).toBeVisible();
+    await specs.tap();
+    await expect(tree.getByRole("button", "delivery")).toHaveCount(0);
+    await specs.tap();
+    await tree.getByRole("button", "delivery").tap();
+    await tree.getByRole("button", "spec.md").tap();
+    await expect(reader.getByText("specs/delivery/spec.md")).toBeVisible();
+    await expect(reader.getByRole("heading", "Delivery behavior")).toBeVisible();
+    await tree.getByRole("button", "delivery").tap();
+    await tree.getByRole("button", "worker").tap();
+    await tree.getByRole("button", "spec.md").tap();
+    await expect(reader.getByRole("heading", "Worker behavior")).toBeVisible();
+    await tree.getByRole("button", "delivery").tap();
+    await expect(tree.getByRole("button", "spec.md")).toHaveCount(2);
+    await app.screenshot("nested-spec");
+    await reader.getByRole("button", "Hide file tree").tap();
+    await expect(tree).toHaveCount(0);
+    await expect(reader.getByRole("heading", "Worker behavior")).toBeVisible();
+    await reader.getByRole("button", "Show file tree").tap();
+    await reader.getByRole("button", ".openspec.yaml").tap();
+    await expect(reader.getByText("schema: spec-driven")).toBeVisible();
+    await reader.getByRole("button", "notes.txt").tap();
+    await expect(reader.getByText("Additional test notes")).toBeVisible();
+    await compact.getByRole("button", "Move PLAT-284 to Apply and run").tap();
+    await expect(heading).toBeVisible();
+    await expect(approve).toBeEnabled();
+    await expect(agent).toBeVisible();
+    expect(await browser.evaluate(() => sessionStorage.getItem("runs"))).toBe("2");
     await screen.getByRole("button", "Ticket", { exact: true }).tap();
     await browser.setViewport({ width: 390, height: 900 });
     const openAgent = screen.getByRole("button", "OpenSpec", { exact: true });
@@ -386,6 +427,12 @@ test(
     await reviewProposal.tap();
     await expect(heading).toBeVisible();
     await app.screenshot("narrow-proposal");
+    await expect(tree).toHaveCount(0);
+    await reader.getByRole("button", "Show file tree").tap();
+    await expect(tree).toBeVisible();
+    await tree.getByRole("button", "design.md").tap();
+    await expect(reader.getByRole("heading", "Queue design")).toBeVisible();
+    await expect(tree).toHaveCount(0);
     await browser.keyboard.press("Escape");
     await expect(details).toBeVisible();
     await openAgent.tap();
@@ -397,7 +444,7 @@ test(
     await dropOn("apply", false, inStage("propose"));
     await expect(heading).toBeVisible();
     expect(await browser.evaluate(() => sessionStorage.getItem("runs"))).toBe("2");
-    await reader.getByRole("button", "Approve and apply").tap();
+    await approve.tap();
     await expect(compact.getByRole("button", "Move PLAT-284 to Review and run")).toBeEnabled();
     await expect(details).toBeVisible();
     await expect(inStage("apply")).toBeVisible();
@@ -522,6 +569,9 @@ test(
     await inStage("archive").tap();
     await expect(screen.getByRole("heading", /^PLAT-284/)).toBeVisible();
     await expect(agent.getByText("Archived", { exact: true })).toBeVisible();
+    await reviewProposal.tap();
+    await expect(reader.getByRole("heading", "Archived retry proposal")).toBeVisible();
+    await expect(approve).toHaveCount(0);
     await compact.getByRole("button", /Retain webhook delivery logs/).tap();
     await expect(screen.getByRole("heading", /^PLAT-285/)).toBeVisible();
     await expect(agent.getByText("Explored", { exact: true })).toBeVisible();

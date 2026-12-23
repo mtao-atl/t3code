@@ -84,6 +84,8 @@ import {
 const JIRA_HOST = "atlassian.net";
 const OPENSPEC = "OpenSpec";
 const BoardPreference = Schema.NullOr(Schema.String);
+type ProposalView = { file: string | null } | null;
+
 function TicketDetail({
   entry,
   projects,
@@ -104,8 +106,8 @@ function TicketDetail({
   showAgent: boolean;
   rows: readonly Row[];
   board: boolean;
-  reviewing: boolean;
-  setReviewing: (show: boolean) => void;
+  reviewing: ProposalView;
+  setReviewing: (view: ProposalView) => void;
   approve: (entry: ImplementationEntry, name: string) => void;
   switchTicket: (ticket: Ticket) => void;
   run: (target: ImplementationEntry, stage?: OpenSpecStage) => void;
@@ -133,9 +135,9 @@ function TicketDetail({
     session,
   };
   const selectedKey = implementationKey(current.entry);
-  const returnToOverview = useStableCallback(() => (reviewing ? setReviewing(false) : back()));
+  const returnToOverview = useStableCallback(() => (reviewing ? setReviewing(null) : back()));
   function reviewProposal() {
-    setReviewing(true);
+    setReviewing({ file: null });
     setOpen("auto");
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the open ticket owns Escape after dialogs, menus and editors handle it.
@@ -198,7 +200,7 @@ function TicketDetail({
             size="compact"
             aria-label={reviewing ? gt`Ticket` : gt`Proposal`}
             className="[-webkit-app-region:no-drag]"
-            onClick={() => (reviewing ? setReviewing(false) : reviewProposal())}
+            onClick={() => (reviewing ? setReviewing(null) : reviewProposal())}
           >
             {reviewing ? <JiraIcon /> : <FileTextIcon />}
             <span className="@max-lg/implementation:hidden">
@@ -289,6 +291,8 @@ function TicketDetail({
               <OpenSpecProposal
                 entry={current.entry}
                 session={session}
+                selected={reviewing.file}
+                selectFile={(file) => setReviewing({ file })}
                 approve={
                   canStart && project
                     ? (name) => {
@@ -365,7 +369,7 @@ export function ImplementationPage({
   const { environments, isReady } = useEnvironments();
   const { sessionFor, savedEntries, start } = useImplementationSessions();
   const [selection, select] = useState<(Ticket & { showAgent: boolean }) | null>(null);
-  const [reviewing, setReviewing] = useState(false);
+  const [reviewing, setReviewing] = useState<ProposalView>(null);
   const [archiving, setArchiving] = useState<ImplementationEntry | null>(null);
   const overviewScroll = useRef({ top: 0, left: 0 });
   const restoreOverview = useStableCallback((node: HTMLDivElement | null) => {
@@ -584,7 +588,7 @@ export function ImplementationPage({
     } else if (stage === "apply") {
       if (!active || implementationKey(active) !== implementationKey(entry))
         select({ entry, projects: [], showAgent: true });
-      setReviewing(true);
+      setReviewing({ file: null });
     } else {
       void run(entry, stage);
     }
@@ -616,19 +620,19 @@ export function ImplementationPage({
           reviewing={reviewing}
           setReviewing={setReviewing}
           approve={(entry, name) => {
-            setReviewing(false);
+            setReviewing(null);
             void run(entry, "apply", name);
           }}
           rows={[...rows, ...savedRows].filter((row) => row.session && visible(row))}
           showAgent={!!linked || !!selection?.showAgent}
           switchTicket={(ticket) => {
-            setReviewing(false);
+            setReviewing(null);
             select({ ...ticket, showAgent: true });
             if (implementationSession) void navigate({ to: "/implementation", replace: true });
           }}
           run={move}
           back={() => {
-            setReviewing(false);
+            setReviewing(null);
             select(null);
             if (implementationSession) void navigate({ to: "/implementation", replace: true });
           }}
