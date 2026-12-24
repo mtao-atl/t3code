@@ -2089,7 +2089,7 @@ function LinkedViewer({
 
 /** What the run did before it asked, one line per step: enough to decide without opening it. */
 function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> }) {
-  const steps = all.filter((step) => step.kind !== "ask");
+  const steps = all.filter((step) => step.kind !== "ask" && step.kind !== "queue");
   if (steps.length === 0) return null;
   return (
     <section className="mt-4 border-t pt-3">

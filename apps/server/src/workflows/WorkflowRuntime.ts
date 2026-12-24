@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { watchDirectoryPath } from "../watchDirectoryReplacements.ts";
 import { engineTag, text, type WorkflowDefinition } from "./workflow.ts";
@@ -75,7 +76,11 @@ export class WorkflowDefinitions extends Context.Service<
      * Verify `source` as the file `name`, and when nothing is wrong write it and run it from now
      * on. A file that was written can still fail to run, and then says why.
      */
-    readonly save: (name: string, source: string) => Effect.Effect<WorkflowDefinitionChangeResult>;
+    readonly save: (
+      name: string,
+      source: string,
+      expectedSource?: string | null,
+    ) => Effect.Effect<WorkflowDefinitionChangeResult>;
     /** Take a file away, unless runs still need what it defines. */
     readonly remove: (name: string) => Effect.Effect<WorkflowDefinitionChangeResult>;
   }
@@ -803,7 +808,11 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     };
   });
 
-  const save = Effect.fn("WorkflowRuntime.save")(function* (name: string, source: string) {
+  const save = Effect.fn("WorkflowRuntime.save")(function* (
+    name: string,
+    source: string,
+    expectedSource?: string | null,
+  ) {
     const no = refused(name);
     if (no !== undefined) return refusal([no]);
     const file = path.join(directory, name);
@@ -823,6 +832,15 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     const definitions = checked.definitions;
     const problems = yield* wouldBreak((files) => files.set(name, definitions));
     if (problems.length > 0) return refusal(problems);
+    if (expectedSource !== undefined) {
+      const current = yield* fileSystem.readFileString(file).pipe(Effect.result);
+      const matches =
+        current._tag === "Success"
+          ? current.success === expectedSource
+          : expectedSource === null && current.failure.reason._tag === "NotFound";
+      if (!matches)
+        return refusal([{ message: `${name} changed on disk. Reopen it before saving.` }]);
+    }
     const written = yield* fileSystem.writeFileString(file, source).pipe(Effect.result);
     if (written._tag === "Failure") {
       return refusal([{ message: `Could not write ${file}: ${text(written.failure)}` }]);
@@ -878,8 +896,8 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
             .flatMap(([, problems]) => problems);
           return { directory, single, files, problems: [...misnamed, ...between, ...gone], ...at };
         }),
-        save: Effect.fn("WorkflowDefinitions.save")(function* (name, source) {
-          return yield* lock.withPermits(1)(save(name, source));
+        save: Effect.fn("WorkflowDefinitions.save")(function* (name, source, expectedSource) {
+          return yield* lock.withPermits(1)(save(name, source, expectedSource));
         }),
         remove: Effect.fn("WorkflowDefinitions.remove")(function* (name) {
           return yield* lock.withPermits(1)(remove(name));
@@ -1044,8 +1062,8 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
         WorkflowDefinitions,
         WorkflowDefinitions.of({
           read: Effect.flatMap(definitions, (files) => files.read),
-          save: Effect.fn("WorkflowDefinitions.save")(function* (name, source) {
-            return yield* (yield* definitions).save(name, source);
+          save: Effect.fn("WorkflowDefinitions.save")(function* (name, source, expectedSource) {
+            return yield* (yield* definitions).save(name, source, expectedSource);
           }),
           remove: Effect.fn("WorkflowDefinitions.remove")(function* (name) {
             return yield* (yield* definitions).remove(name);
@@ -1077,7 +1095,11 @@ export const layer = Layer.effectContext(
           (engine) => (definitions) =>
             engine
               .layer(definitions)
-              .pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
+              .pipe(
+                Layer.provide(WorkflowAgentThreads.layer),
+                Layer.provide(forge),
+                Layer.provide(ProcessRunner.layer),
+              ),
         ),
         where,
         sql`SELECT 1 FROM workflow_runs LIMIT 1`.pipe(

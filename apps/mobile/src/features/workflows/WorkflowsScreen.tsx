@@ -14,6 +14,10 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
+import {
+  mobileWorkflowRows,
+  type MobileWorkflowEditor,
+} from "@t3tools/client-runtime/mobile-workflow-builder";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -25,14 +29,19 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { ListInputRow } from "../../components/ui/ListInputRow";
 import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
+import { uuidv4 } from "../../lib/uuid";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { useProjects, useServerConfigs } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
-import { formatEnvironmentQueryError } from "../../state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkflowSubjectOpener, workflowSubjectLine } from "./WorkflowSubject";
@@ -221,9 +230,105 @@ const needsYouSources = (snapshots: ReadonlyArray<WorkflowRunsSnapshot>) =>
     )["needs-you"],
   }));
 
+function WorkflowBuilder({
+  environmentId,
+  onClose,
+}: {
+  environmentId: EnvironmentId;
+  onClose: () => void;
+}) {
+  const m = useMessages();
+  const gt = useGT();
+  const navigation = useNavigation();
+  const [state, update] = useState<MobileWorkflowEditor>({});
+  const insets = useSafeAreaInsets();
+  const projects = useProjects().filter((p) => p.environmentId === environmentId && !p.archivedAt);
+  const { data, error } = useEnvironmentQuery(
+    serverEnvironment.workflowDefinition({ environmentId, input: {} }),
+  );
+  const canSave = useAtomValue(
+    serverEnvironment.saveWorkflowDefinition.permissionAtom(environmentId),
+  );
+  const canRun = useAtomValue(serverEnvironment.startWorkflowRun.permissionAtom(environmentId));
+  const rows =
+    data &&
+    mobileWorkflowRows({
+      state,
+      update,
+      m,
+      id: uuidv4,
+      environmentId,
+      projects,
+      definitions: data,
+      registry: appAtomRegistry,
+      server: serverEnvironment,
+      canSave,
+      canRun,
+      openRun: (runId) => navigation.navigate("WorkflowRun", { environmentId, runId }),
+    });
+  return (
+    <ScreenScrollView
+      contentInsetAdjustmentBehavior="automatic"
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
+    >
+      <View className="gap-3 p-4">
+        {(!rows || (!state.draft && !state.start)) && (
+          <Button tone="text" label={gt`All runs`} onPress={onClose} />
+        )}
+        {rows ? (
+          rows.map((row) => {
+            if (row.type === "note")
+              return (
+                <Text
+                  key={row.key}
+                  className={
+                    row.key === "error" ? "text-danger-foreground" : "text-foreground-muted"
+                  }
+                >
+                  {row.text}
+                </Text>
+              );
+            if (row.type === "field")
+              return (
+                <ListInputRow
+                  key={row.key}
+                  label={row.label}
+                  value={row.value}
+                  keyboard="verbatim"
+                  multiline={!!row.multiline}
+                  disabled={!!state.busy}
+                  onChangeText={row.change}
+                />
+              );
+            return (
+              <View key={row.key} className="flex-row flex-wrap gap-2">
+                {row.items.map((item) => (
+                  <Button
+                    key={item.label}
+                    tone={item.tone ?? "secondary"}
+                    label={item.label}
+                    disabled={!!state.busy || !!item.disabled}
+                    size="compact"
+                    onPress={item.onPress}
+                  />
+                ))}
+              </View>
+            );
+          })
+        ) : (
+          <Text>{error ?? gt`Loading the workflow files…`}</Text>
+        )}
+      </View>
+    </ScreenScrollView>
+  );
+}
+
 /** The Workflows tab: what waits on you first, in every environment this device is connected to. */
 export function WorkflowsScreen() {
   const { environments, isReady } = useEnvironments();
+  const configs = useServerConfigs();
+  const [building, setBuilding] = useState<EnvironmentId | null>(null);
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const insets = useSafeAreaInsets();
   const gt = useGT();
@@ -235,6 +340,8 @@ export function WorkflowsScreen() {
   );
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
+  if (building !== null)
+    return <WorkflowBuilder environmentId={building} onClose={() => setBuilding(null)} />;
   if (isReady && environments.length === 0) {
     return (
       <EmptyState
@@ -286,6 +393,17 @@ export function WorkflowsScreen() {
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
     >
+      {environments.map((env) =>
+        configs.get(env.environmentId)?.settings.workflowsEnabled ? (
+          <View key={env.environmentId} className="px-5 pt-2">
+            <Button
+              size="compact"
+              label={environments.length > 1 ? `${gt`Builder`} · ${env.label}` : gt`Builder`}
+              onPress={() => setBuilding(env.environmentId)}
+            />
+          </View>
+        ) : null,
+      )}
       {sections.flatMap(({ environment, snapshot, error }) =>
         snapshot === null && error !== null
           ? [
@@ -303,7 +421,7 @@ export function WorkflowsScreen() {
           <EmptyState
             variant="plain"
             title={gt`No workflow runs yet`}
-            detail={gt`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.`}
+            detail={gt`A workflow connects commands, agents and approvals in a run that survives restarts.`}
           />
         ) : null
       ) : (

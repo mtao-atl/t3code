@@ -14,7 +14,7 @@ import {
   type PullRequestDetail,
   type PullRequestListCursors,
   type PullRequestListState,
-  type PullRequestMergeMethod,
+  type PullRequestActionInput,
   type PullRequestRef,
   PullRequestListEntry,
 } from "@t3tools/contracts/pullRequest";
@@ -346,7 +346,7 @@ export class WorkflowForge extends Context.Service<
       readonly act: (
         pullRequest: PullRequestAddress,
         action: PullRequestAction,
-        options?: { readonly mergeMethod?: PullRequestMergeMethod | undefined },
+        options?: Pick<PullRequestActionInput, "mergeMethod" | "updateMethod" | "expectedHeadSha">,
       ) => Effect.Effect<void, WorkflowForgeError>;
     };
   }
@@ -669,6 +669,12 @@ export const layer = Layer.effect(
               ...ref,
               action,
               ...(options?.mergeMethod === undefined ? {} : { mergeMethod: options.mergeMethod }),
+              ...(options?.updateMethod === undefined
+                ? {}
+                : { updateMethod: options.updateMethod }),
+              ...(options?.expectedHeadSha === undefined
+                ? {}
+                : { expectedHeadSha: options.expectedHeadSha }),
             })
             .pipe(
               Effect.mapError(

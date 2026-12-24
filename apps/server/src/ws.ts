@@ -4066,6 +4066,10 @@ const layerWsRpc = (
               ),
               Effect.mapError(toWorkflowRequestError),
             ),
+          [WS_METHODS.workflowsStart]: ({ workflow, payload, version, idempotencyKey }) =>
+            workflows
+              .start(workflow, payload, { version, idempotencyKey })
+              .pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsResume]: (input) =>
             workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsCancel]: (input) =>
@@ -4074,7 +4078,7 @@ const layerWsRpc = (
               .pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsGetDefinition]: (_input) => workflowDefinitions.read,
           [WS_METHODS.workflowsSaveDefinition]: (input) =>
-            workflowDefinitions.save(input.name, input.source),
+            workflowDefinitions.save(input.name, input.source, input.expectedSource),
           [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
           [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
             scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),

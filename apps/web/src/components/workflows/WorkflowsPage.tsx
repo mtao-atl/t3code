@@ -2,10 +2,10 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowRunSubject } from "@t3tools/contracts/workflow";
-import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { FileCode2Icon } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
+import { lazy, Suspense, useRef, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
@@ -24,7 +24,7 @@ import {
 import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { SidebarInset, useSidebar } from "../ui/sidebar";
+import { SidebarInset } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
@@ -47,6 +47,7 @@ const COPY_FILE = "copy-file";
 
 // The editor brings the code view's highlighter with it, which the run list has no use for.
 const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor"));
+const WorkflowBuilder = lazy(() => import("./WorkflowBuilder"));
 
 export interface WorkflowsSearch extends WorkflowPaneState {
   readonly env?: string | undefined;
@@ -54,8 +55,7 @@ export interface WorkflowsSearch extends WorkflowPaneState {
   /** The list to return to from a file, which always opens on its own server. */
   readonly definitions?: boolean | "all";
   readonly file?: string | undefined;
-  /** Only what needs you, worked through as a queue, instead of every run. */
-  readonly view?: "queue";
+  readonly view?: "queue" | "builder";
   /** The picked question's run shows in place of the question. */
   readonly detail?: "run";
 }
@@ -104,15 +104,16 @@ export function WorkflowsPage() {
       : null;
   const run = search.run === undefined || allServers ? {} : { run: search.run };
   const editing = Boolean(search.definitions) || search.file !== undefined;
+  const building = search.view === "builder" && !editing;
   const queue = search.view === "queue" && !editing;
   const scopeView = queue ? { view: "queue" as const } : {};
   const runOpen = search.detail === "run";
   // Opening or closing what is in place of a question keeps the list, with its place, under it.
   const stay = { ...scopeView, ...(runOpen ? { detail: "run" as const } : {}) };
-  // The two views are one list in two scopes; the list keeps its own pick across the switch.
-  const switchView = (next: "all" | "queue") => {
-    if ((next === "queue") === queue) return;
-    go({ ...env, ...(next === "queue" ? { view: "queue" as const } : {}) });
+  const activeView = building ? "builder" : queue ? "queue" : "all";
+  const switchView = (next: "all" | "queue" | "builder") => {
+    if (next === activeView) return;
+    go({ ...env, ...(next === "all" ? {} : { view: next }) });
   };
   // A run opened in place of its question is a step Browser Back undoes; closing it does the same.
   const router = useRouter();
@@ -136,17 +137,6 @@ export function WorkflowsPage() {
       router.history.back();
     } else select({ ...env, ...scopeView, ...run });
   };
-  const sidebar = useSidebar();
-  // Workflows wants the width the threads sidebar takes, in either view; leaving gives it back.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- collapses the app sidebar while Workflows is open and restores it after
-  useEffect(() => {
-    const wasOpen = sidebar.open && !sidebar.isMobile;
-    if (wasOpen) sidebar.setOpen(false);
-    return () => {
-      if (wasOpen) sidebar.setOpen(true);
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per visit to Workflows
-  }, []);
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);
@@ -201,7 +191,13 @@ export function WorkflowsPage() {
     if (search.definitions === "all") {
       go({ definitions: "all", ...(file === null ? {} : { env: owner, file }) });
     } else {
-      go({ ...env, ...run, definitions: true, ...(file === null ? {} : { file }) });
+      go({
+        ...env,
+        ...run,
+        ...(search.view ? { view: search.view } : {}),
+        definitions: true,
+        ...(file === null ? {} : { file }),
+      });
     }
   };
   const serverLabel = allServers
@@ -247,7 +243,9 @@ export function WorkflowsPage() {
                 {editing ? (
                   <button
                     type="button"
-                    onClick={() => go({ ...env, ...run })}
+                    onClick={() =>
+                      go({ ...env, ...run, ...(search.view ? { view: search.view } : {}) })
+                    }
                     className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
                     <WorkspaceBreadcrumbText>
@@ -310,7 +308,9 @@ export function WorkflowsPage() {
                   if (value === "") select({ definitions: "all" });
                   else
                     select(
-                      editing ? { env: value, definitions: true } : { env: value, ...scopeView },
+                      editing
+                        ? { env: value, definitions: true }
+                        : { env: value, ...(search.view ? { view: search.view } : {}) },
                     );
                 }}
               >
@@ -340,11 +340,15 @@ export function WorkflowsPage() {
               <ToggleGroup
                 aria-label={gt`How to show workflows`}
                 size="sm"
-                value={[queue ? "queue" : "all"]}
+                value={[activeView]}
                 onValueChange={(next) => {
-                  if (next[0] === "queue" || next[0] === "all") switchView(next[0]);
+                  if (next[0] === "queue" || next[0] === "all" || next[0] === "builder")
+                    switchView(next[0]);
                 }}
               >
+                <Toggle value="builder">
+                  <T>Builder</T>
+                </Toggle>
                 <Toggle value="queue">
                   <T context="workflow runs that wait on the user, worked through one by one">
                     Needs you
@@ -408,6 +412,25 @@ export function WorkflowsPage() {
                   ),
                 )}
               </div>
+            </Suspense>
+          ) : building && environmentId !== null && asked === null ? (
+            // Keep edits on the chosen server if it disconnects while another is online.
+            <Navigate to="/workflows" search={{ env: environmentId, view: "builder" }} replace />
+          ) : building && asked !== null && !turnedOff ? (
+            <Suspense
+              fallback={
+                <p className="p-6 text-sm text-muted-foreground" role="status">
+                  <T>Loading the workflow files…</T>
+                </p>
+              }
+            >
+              <WorkflowBuilder
+                key={asked}
+                environmentId={asked}
+                offline={environmentId === null}
+                onOpenRun={(runId) => go({ ...env, run: runId })}
+                onOpenCode={openDefinitions}
+              />
             </Suspense>
           ) : starting ? (
             <p className="p-6 text-sm text-muted-foreground" role="status">

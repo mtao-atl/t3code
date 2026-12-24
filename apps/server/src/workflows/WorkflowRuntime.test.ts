@@ -28,6 +28,7 @@ import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_Workflow
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
 import * as Workflows from "./Workflows.ts";
@@ -106,6 +107,7 @@ const setup = Effect.fn("setup")(function* (
   options: {
     readonly wrap?: (fileSystem: FileSystem.FileSystem) => FileSystem.FileSystem;
     readonly agents?: WorkflowAgents["Service"];
+    readonly runner?: ProcessRunner.ProcessRunner["Service"];
     readonly store?: typeof WorkflowStore.layer;
   } = {},
 ) {
@@ -129,6 +131,9 @@ const setup = Effect.fn("setup")(function* (
     Effect.succeed((definitions) =>
       WorkflowEngine.layer(definitions, options.store).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, options.agents ?? makeInMemoryAgents())),
+        Layer.provide(
+          options.runner ? Layer.succeed(ProcessRunner.ProcessRunner, options.runner) : Layer.empty,
+        ),
         Layer.provide(database),
         Layer.provide(NodeCrypto.layer),
       ),
@@ -143,6 +148,88 @@ const setup = Effect.fn("setup")(function* (
   );
   return { fileSystem, at, directory, made, runtime: Layer.effectContext(made) };
 });
+
+it.effect("visual workflows run the agent only for verified findings and reject stale edits", () =>
+  Effect.gen(function* () {
+    const prompts: string[] = [];
+    const audits = [
+      '{"metadata":{"vulnerabilities":{"info":0,"low":0,"moderate":0,"high":0,"critical":0}}}',
+      '{"metadata":{"vulnerabilities":{"info":0,"low":0,"moderate":0,"high":2,"critical":0}}}',
+      '{"error":"unavailable"}',
+    ];
+    const { runtime, directory } = yield* setup({
+      runner: {
+        run: (input) =>
+          Effect.sync(() => {
+            assert.equal(input.command, "pnpm");
+            assert.deepStrictEqual(input.args, ["audit", "--json"]);
+            assert.equal(input.cwd, directory);
+            return {
+              code: ChildProcessSpawner.ExitCode(audits.length === 3 ? 0 : 1),
+              stdout: audits.shift() ?? "",
+              stderr: "",
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+              timedOut: false,
+            };
+          }),
+      },
+      agents: {
+        start: (input) =>
+          Effect.sync(() => {
+            prompts.push(input.prompt);
+            assert.equal(input.launch?.interactionMode, "plan");
+            assert.equal(input.project, directory);
+            return { threadId: "audit-agent", turnId: input.key };
+          }),
+        result: () => Effect.succeed({ ending: "completed", reply: "Triage finished", detail: "" }),
+        interrupt: () => Effect.succeed("stopped" as const),
+      },
+    });
+    const source = `export default T3.flow({
+      name: "audit", version: 1, title: "Check dependencies", project: ${JSON.stringify(directory)},
+      steps: [{ kind: "audit", manager: "pnpm" }, { kind: "findings" }, {kind: "agent", prompt: "Triage dependencies", mode: "plan"}]
+    });`;
+    yield* Effect.gen(function* () {
+      const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const workflows = yield* Workflows.Workflows;
+      assert.deepStrictEqual(yield* definitions.save("audit.ts", source, null), {
+        changed: true,
+        problems: [],
+      });
+      assert.isFalse((yield* definitions.save("audit.ts", greet("collision"), null)).changed);
+      assert.isFalse(
+        (yield* definitions.save("audit.ts", greet("stale"), "older version")).changed,
+      );
+      const run = Effect.fnUntraced(function* (key: string) {
+        const { runId } = yield* workflows.start(
+          "audit",
+          { input: "local run" },
+          { idempotencyKey: key, version: 1 },
+        );
+        return yield* workflows.waitFor(
+          runId,
+          (row) => row.status === "completed" || row.status === "paused",
+        );
+      });
+      assert.match(String((yield* run("clean")).result), /^0 vulnerabilities/);
+      assert.isEmpty(prompts);
+      assert.equal((yield* run("findings")).result, "Triage finished");
+      assert.equal((yield* run("findings")).result, "Triage finished");
+      assert.equal((yield* run("error")).status, "paused");
+      assert.lengthOf(prompts, 1);
+      assert.include(prompts[0]!, "2 vulnerabilities");
+      assert.include(prompts[0]!, "local run");
+      assert.isEmpty(audits);
+    }).pipe(
+      Effect.provide(runtime),
+      Effect.scoped,
+      Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect(
   "every file in the folder defines workflows, and a saved file is verified before it runs",

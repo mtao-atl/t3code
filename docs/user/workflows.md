@@ -10,6 +10,24 @@ Turn on **Settings → Labs → Workflows** on the server that will run them (or
 
 ## Create a workflow
 
+Open **Workflows → Builder** from the sidebar. Choose **New workflow** for a blank sequence or start from a template. Pick the project where the steps should run and name the workflow.
+
+On desktop, use **+** after a node to add a step, or hover over a connecting line to insert one. Select a node to configure it. Drag it onto another node or use the arrows to change their order. A filter’s **true** path continues and **false** finishes. Drag the background to pan, pinch to zoom, or press **0** with the canvas focused to fit the flow. On mobile, use **Add step** and the move controls in the list.
+
+Select **Save**, then **Run**. Each run starts manually. Enter optional text or the PR URL if the workflow uses a pull request. Review the steps before starting. Follow progress under **All runs** and answer approvals under **Needs you**.
+
+- **Check vulnerabilities** runs `npm audit --json` or `pnpm audit --json` in a project with the corresponding lockfile. A clean report ends the run. Findings go to a planning agent for triage. A failed audit pauses the run.
+- **Rebase pull request** reads an open PR and asks you to approve its head commit and target branch. It checks the PR again before requesting the rebase. If the head or target changed, start a new run. The host and your account must support rebasing. Bitbucket Cloud currently requires both branches in the same repository and `main` as the target.
+- **Run command** runs a shell script as the server user in the selected project. On a POSIX shell, use `"$T3_INPUT"` for the initial input and `"$T3_PREVIOUS"` for the preceding output. A nonzero exit pauses the run.
+- **Filter output** checks whether the previous text contains or excludes a literal phrase. A failed match ends the run. **Ask for approval** waits for your decision before continuing with the same output.
+- **Run agent** gives a supervised agent your instructions, the initial input and the preceding output. Choose **Plan** for analysis or **Act** to let the agent make changes. Its reply becomes the next step’s input.
+
+Only run scripts you trust. The server saves definitions, run inputs and results. Keep secrets out of them. Large outputs may be shortened before passing to the next step.
+
+The builder saves a versioned `T3.flow` definition in the server’s workflows folder. Editing an active version may require finishing its runs first. Duplicate a workflow to try a variation independently. Use **Definitions** to inspect the generated file, delete it, or write custom TypeScript. The builder opens only files containing a single generated plan.
+
+## Write a workflow in TypeScript
+
 Place `.ts` files in `~/.t3/workflows/` (or the path in `T3CODE_WORKFLOWS`). The server watches the folder and hot-reloads valid edits.
 
 - **With an agent (recommended)**: Copy the [`t3-workflows` skill](https://github.com/pingdotgg/t3code/blob/main/skills/t3-workflows/SKILL.md) into your agent's skills folder (e.g. `~/.claude/skills/` or `~/.agents/skills/`) and describe what you want.

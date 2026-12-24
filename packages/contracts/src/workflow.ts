@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { isNonBlank, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { IssueRef } from "./issue.ts";
 import { PullRequestRef } from "./pullRequest.ts";
 
@@ -137,6 +138,48 @@ export const WorkflowSummary = Schema.Struct({
 });
 export type WorkflowSummary = typeof WorkflowSummary.Type;
 
+/** Declarative steps shared by the visual editor and the server's T3.flow primitive. */
+const StepText = Schema.String.check(isNonBlank, Schema.isMaxLength(16_384));
+export const WorkflowBlock = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("command"), script: StepText }),
+  Schema.Struct({ kind: Schema.Literal("audit"), manager: Schema.Literals(["npm", "pnpm"]) }),
+  Schema.Struct({ kind: Schema.Literal("readPr") }),
+  Schema.Struct({ kind: Schema.Literal("rebase") }),
+  Schema.Struct({
+    kind: Schema.Literal("condition"),
+    test: Schema.Literals(["contains", "excludes"]),
+    text: StepText,
+  }),
+  Schema.Struct({ kind: Schema.Literal("findings") }),
+  Schema.Struct({ kind: Schema.Literal("approval"), question: StepText }),
+  Schema.Struct({
+    kind: Schema.Literal("agent"),
+    prompt: StepText,
+    mode: Schema.Literals(["plan", "default"]),
+  }),
+]);
+export type WorkflowBlock = typeof WorkflowBlock.Type;
+
+export const WorkflowPlan = Schema.Struct({
+  name: Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,79}$/)),
+  version: PositiveInt,
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  project: TrimmedNonEmptyString,
+  steps: Schema.Array(WorkflowBlock).check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+}).check(
+  Schema.makeFilter(
+    (plan) =>
+      plan.steps.every(
+        (block, index) => block.kind !== "findings" || plan.steps[index - 1]?.kind === "audit",
+      ) || "A findings filter must immediately follow a dependency audit.",
+  ),
+);
+export type WorkflowPlan = typeof WorkflowPlan.Type;
+
+export const WorkflowPlanInput = Schema.Struct({
+  input: Schema.String.check(Schema.isMaxLength(16_384)),
+});
+
 /** Something wrong with the definitions: in `file` when it is one file's, at `line` when it names one. */
 export const WorkflowDefinitionProblem = Schema.Struct({
   message: Schema.String,
@@ -181,6 +224,8 @@ export const WorkflowDefinitionGetInput = Schema.Struct({});
 export const WorkflowDefinitionSaveInput = Schema.Struct({
   name: Schema.String,
   source: Schema.String,
+  /** A visual edit must still match the file it opened. Null creates a new file only. */
+  expectedSource: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export const WorkflowDefinitionDeleteInput = Schema.Struct({ name: Schema.String });
 export const WorkflowDefinitionChangeResult = Schema.Struct({
@@ -373,6 +418,13 @@ export const WorkflowAnswerInput = Schema.Struct({
   reason: Schema.optional(Schema.String),
 });
 
+export const WorkflowRunStartInput = Schema.Struct({
+  workflow: TrimmedNonEmptyString,
+  version: PositiveInt,
+  idempotencyKey: TrimmedNonEmptyString,
+  payload: WorkflowPlanInput,
+});
+export const WorkflowRunStartResult = Schema.Struct({ runId: Schema.String });
 export const WorkflowRunResumeInput = Schema.Struct({ runId: Schema.String });
 
 export const WorkflowRunCancelInput = Schema.Struct({

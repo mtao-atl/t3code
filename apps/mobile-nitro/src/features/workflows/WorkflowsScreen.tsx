@@ -14,6 +14,10 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
+import {
+  mobileWorkflowRows,
+  type MobileWorkflowEditor,
+} from "@t3tools/client-runtime/mobile-workflow-builder";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, type Msg } from "gt-i18n";
@@ -25,6 +29,12 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { randomUUID } from "../../platform/native.ts";
+import { environmentPresentations } from "../../state/environments.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentProjects } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
+import { FieldRow } from "../settings/controls.tsx";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -265,6 +275,104 @@ function EnvironmentRuns(props: {
   );
 }
 
+function WorkflowBuilder({
+  environmentId,
+  onClose,
+}: {
+  environmentId: EnvironmentId;
+  onClose: () => void;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const splitRole = useSplitRole();
+  const [state, update] = useState<MobileWorkflowEditor>({});
+  const projects = useAtomValue(environmentProjects.projectsAtom).filter(
+    (p) => p.environmentId === environmentId && !p.archivedAt,
+  );
+  const query = useAtomValue(serverEnvironment.workflowDefinition({ environmentId, input: {} }));
+  const data = Option.getOrNull(AsyncResult.value(query));
+  const canSave = useAtomValue(
+    serverEnvironment.saveWorkflowDefinition.permissionAtom(environmentId),
+  );
+  const canRun = useAtomValue(serverEnvironment.startWorkflowRun.permissionAtom(environmentId));
+  const rows =
+    data &&
+    mobileWorkflowRows({
+      state,
+      update,
+      m,
+      id: randomUUID,
+      environmentId,
+      projects,
+      definitions: data,
+      registry: appAtomRegistry,
+      server: serverEnvironment,
+      canSave,
+      canRun,
+      openRun: (runId, title) =>
+        selectSplitDetail<DetailRoutes, "WorkflowRun">(navigation, splitRole, "WorkflowRun", {
+          environmentId,
+          runId,
+          title,
+        }),
+    });
+  return (
+    <ScrollPage lazy paddingHorizontal={16} paddingBottom={useListBottomPadding(28)} gap={12}>
+      {(!rows || (!state.draft && !state.start)) && (
+        <Button tone="text" label={m(msg("All runs"))} onPress={onClose} />
+      )}
+      {rows ? (
+        rows.map((row) => {
+          if (row.type === "note")
+            return (
+              <Text
+                key={row.key}
+                fontSize={15}
+                numberOfLines={0}
+                color={row.key === "error" ? theme.danger : theme.muted}
+              >
+                {row.text}
+              </Text>
+            );
+          if (row.type === "field")
+            return (
+              <FieldRow
+                key={row.key}
+                label={row.label}
+                defaultValue={row.value}
+                verbatim
+                multiline={!!row.multiline}
+                disabled={!!state.busy}
+                onChange={row.change}
+              />
+            );
+          return (
+            <View key={row.key} layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {row.items.map((item) => (
+                <Button
+                  key={item.label}
+                  tone={item.tone ?? "secondary"}
+                  label={item.label}
+                  disabled={!!state.busy || !!item.disabled}
+                  compact
+                  onPress={item.onPress}
+                />
+              ))}
+            </View>
+          );
+        })
+      ) : (
+        <Text color={theme.muted} fontSize={15} numberOfLines={0}>
+          {query._tag === "Failure"
+            ? workflowQueryError(query.cause, m)
+            : m(msg("Loading the workflow files…"))}
+        </Text>
+      )}
+    </ScrollPage>
+  );
+}
+
 /**
  * apps/mobile's WorkflowsScreen: what waits on you first, across every connected environment.
  * Pass `standalone` when pushed directly so it renders a plain title instead of the Forge switcher.
@@ -275,6 +383,8 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   const m = useMessages();
   const forgeTitle = useForgeListTitle("workflows");
   const environments = useAtomValue(forgeEnvironmentsAtom);
+  const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
+  const [building, setBuilding] = useState<EnvironmentId | null>(null);
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const live = useAtomValue(
     serverEnvironment.workflowsLiveAcross(
@@ -294,6 +404,13 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
     />
   );
 
+  if (building !== null)
+    return (
+      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        {navBar}
+        <WorkflowBuilder environmentId={building} onClose={() => setBuilding(null)} />
+      </View>
+    );
   if (environments.length === 0) {
     return (
       <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -342,13 +459,29 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {navBar}
+      {environments.map((env) =>
+        configs.get(env.environmentId)?.settings.workflowsEnabled ? (
+          <View
+            key={env.environmentId}
+            layout={{ paddingLeft: 20, paddingRight: 20, paddingTop: 8 }}
+          >
+            <Button
+              compact
+              label={
+                environments.length > 1 ? `${m(msg("Builder"))} · ${env.label}` : m(msg("Builder"))
+              }
+              onPress={() => setBuilding(env.environmentId)}
+            />
+          </View>
+        ) : null,
+      )}
       {withRuns.length === 0 && settled ? (
         <ListMessage
           icon="point.3.connected.trianglepath.dotted"
           title={m(msg("No workflow runs yet"))}
           detail={m(
             msg(
-              "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
+              "A workflow connects commands, agents and approvals in a run that survives restarts.",
             ),
           )}
         />

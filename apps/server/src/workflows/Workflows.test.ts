@@ -63,6 +63,7 @@ import {
 } from "./WorkflowForge.ts";
 import { issueReference, noteReference } from "./runReferences.ts";
 import { agent, ask, settleTurn } from "./workflowAgent.ts";
+import { flow } from "./WorkflowBuilder.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import type { WorkflowRun, WorkflowRunStatus } from "./WorkflowStore.ts";
@@ -1011,7 +1012,16 @@ const fakeForge = () => {
       }
       return { entries, incomplete };
     });
+  const actions: Array<Parameters<WorkflowForge["Service"]["pullRequests"]["act"]>> = [];
   const pullRequest = {
+    number: 7,
+    repository: "me/app",
+    headBranch: "feature",
+    headSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    baseBranch: "main",
+    title: "My change",
+    capabilities: { actions: ["update-branch"], updateMethods: ["rebase"] },
+    viewerPermissions: { actions: ["update-branch"], updateMethods: ["rebase"] },
     state: "open",
     mergeability: "mergeable",
     url: "https://github.com/me/app/pull/7",
@@ -1025,10 +1035,12 @@ const fakeForge = () => {
     asked,
     comments,
     pullRequest,
+    actions,
     service: WorkflowForge.of({
       ...unavailable,
       pullRequests: {
         ...unavailable.pullRequests,
+        act: (...args) => asTheServerReads(() => void actions.push(args)),
         // As the hosts list them: most recently updated first, a page at a time.
         listPage: (query) =>
           asTheServerReads(() => {
@@ -1200,6 +1212,124 @@ const status =
   (...statuses: ReadonlyArray<WorkflowRunStatus>) =>
   (run: WorkflowRun) =>
     statuses.includes(run.status);
+
+it.effect(
+  "visual filters finish on a miss and an approval carries the original text through unchanged",
+  () =>
+    Effect.gen(function* () {
+      const { boot } = yield* harness();
+      const definition = flow({
+        name: "inspect",
+        version: 1,
+        title: "Inspect output",
+        project: "/projects/app",
+        steps: [
+          { kind: "condition", test: "contains", text: "needs review" },
+          { kind: "condition", test: "excludes", text: "ignored" },
+          { kind: "approval", question: "Accept this output?" },
+        ],
+      });
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          for (const input of ["clean", "needs review but ignored", "needs review\n# literal"]) {
+            const { runId } = yield* workflows.start(
+              "inspect",
+              { input },
+              { idempotencyKey: input },
+            );
+            const run = yield* workflows.waitFor(
+              runId,
+              (row) =>
+                (row.status === "waiting" && row.detail === "3. Approval") ||
+                status("completed", "paused")(row),
+            );
+            if (input.includes("#")) {
+              assert.equal(run.status, "waiting");
+              const [question] = yield* workflows.questions;
+              assert.deepStrictEqual(question?.request, {
+                kind: "approval",
+                title: "Accept this output?",
+                choices: ["Continue", "Stop"],
+                data: { body: "    needs review\n    # literal" },
+              });
+              yield* workflows.answer(runId, "3. Approval", { choice: "Continue" });
+            } else {
+              assert.equal(run.status, "completed");
+              assert.isEmpty(yield* workflows.questions);
+            }
+            assert.equal(
+              (yield* workflows.waitFor(runId, status("completed", "paused"))).result,
+              input,
+            );
+          }
+        }),
+        [definition],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "the builder requires a fresh approval for the exact branch and commit before rebasing",
+  () =>
+    Effect.gen(function* () {
+      const { boot, forge } = yield* harness();
+      const definition = flow({
+        name: "refresh",
+        version: 1,
+        title: "Rebase PR",
+        project: "/projects/app",
+        steps: [{ kind: "rebase" }],
+      });
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const run = Effect.fnUntraced(function* (
+            key: string,
+            choice: string,
+            changed?: () => void,
+          ) {
+            const { runId } = yield* workflows.start(
+              "refresh",
+              { input: forge.pullRequest.url },
+              { idempotencyKey: key },
+            );
+            const waiting = yield* workflows.waitFor(
+              runId,
+              (row) => row.status === "waiting" && row.detail === "1 · Approve rebase",
+            );
+            assert.isEmpty(forge.actions);
+            changed?.();
+            yield* workflows.answer(waiting.runId, "1 · Approve rebase", { choice });
+            return (yield* workflows.waitFor(runId, status("completed", "stopped", "paused")))
+              .status;
+          });
+          assert.equal(yield* run("no", "Cancel"), "stopped");
+          assert.equal(
+            yield* run("retargeted", "Rebase", () => {
+              forge.pullRequest.baseBranch = "develop";
+            }),
+            "stopped",
+          );
+          assert.equal(
+            yield* run("moved", "Rebase", () => {
+              forge.pullRequest.headSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+            }),
+            "stopped",
+          );
+          assert.equal(yield* run("yes", "Rebase"), "completed");
+          assert.deepStrictEqual(forge.actions, [
+            [
+              { project: "/projects/app", url: forge.pullRequest.url },
+              "update-branch",
+              { updateMethod: "rebase", expectedHeadSha: forge.pullRequest.headSha },
+            ],
+          ]);
+        }),
+        [definition],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
 
 it.effect(
   "a failing step pauses its run, and resuming runs that step again and nothing before it",

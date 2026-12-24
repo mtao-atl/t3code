@@ -80,7 +80,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { ChevronDownIcon, LayersIcon, LayoutGridIcon, ListFilterIcon, PlusIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, LayersIcon, LayoutGridIcon, ListFilterIcon, PlusIcon, WorkflowIcon, XIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -3662,6 +3662,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const missionControlActive = routeUtilityPathname === "/mission-control";
   const implementationActive = routeUtilityPathname === "/implementation";
+  const workflowsActive = routeUtilityPathname === "/workflows";
   const codeReviewActive = routeUtilityPathname === "/code-review";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
   useEffect(() => {
@@ -3914,6 +3915,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             >
               <LayersIcon />
               <span className="truncate">{gt`Implementation`}</span>
+            </SidebarMenuButton>
+            <SidebarMenuButton
+              data-link-hint-target
+              isActive={workflowsActive}
+              aria-current={workflowsActive ? "page" : undefined}
+              onClick={() => {
+                if (isMobile) setOpenMobile(false);
+                void router.navigate({ to: "/workflows", search: { view: "builder" } });
+              }}
+            >
+              <WorkflowIcon />
+              <span className="truncate">{gt`Workflows`}</span>
             </SidebarMenuButton>
           </SidebarGroup>
         }
