@@ -26,6 +26,7 @@ test(
     try {
       await t3.project("demo");
       await t3.open("/mission-control");
+      await screen.getByRole("heading", "Control Plane").waitFor();
       const shell = browser.locator('[data-slot="sidebar-wrapper"]');
       await expect(shell).toHaveAttribute("data-sidebar-state", "collapsed");
       await browser.keyboard.press("ControlOrMeta+b");

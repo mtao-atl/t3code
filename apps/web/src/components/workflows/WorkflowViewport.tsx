@@ -45,7 +45,9 @@ export function WorkflowViewport({
   // Keep long chains readable on entry. Fit still shows the entire flow in one action.
   const view = manual?.layout === layout ? manual.view : frame(Math.max(0.72, fit));
   const spacing = Math.max(12, 20 * view.scale);
-  const zoom = (factor: number, x = size.width / 2, y = size.height / 2) => {
+  const zoom = (factor: number, pointerX?: number, pointerY?: number) => {
+    const x = pointerX ?? size.width / 2;
+    const y = pointerY ?? size.height / 2;
     const scale = Math.min(2, Math.max(Math.min(0.25, fit), view.scale * factor));
     setManual({
       x: x - (x - view.x) * (scale / view.scale),
