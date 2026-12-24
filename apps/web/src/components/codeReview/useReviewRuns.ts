@@ -8,17 +8,12 @@ import {
   isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  CommandId,
-  EnvironmentId,
-  MessageId,
-  ORCHESTRATION_V2_WS_METHODS,
-  PullRequestListEntry,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { PullRequestListEntry } from "@t3tools/contracts/pullRequest";
 import type * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, useGT, useMessages } from "gt-react";
 import { useContext } from "react";
 

@@ -1,11 +1,8 @@
 // T3.flow is a definition, so the journal, approval inbox, retries and agent threads are the same
 // ones a hand-written workflow uses. Only the authored script is ever interpreted as shell code.
-import {
-  NonNegativeInt,
-  WorkflowPlan,
-  WorkflowPlanInput,
-  type PullRequestDetail,
-} from "@t3tools/contracts";
+import { NonNegativeInt } from "@t3tools/contracts/baseSchemas";
+import { PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import { WorkflowPlan, WorkflowPlanInput } from "@t3tools/contracts/workflow";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { jiraTicketUrl, openSpecRecovery } from "@t3tools/client-runtime/implementation";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { useGT, useMessages } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";

@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { jiraColumnMoves } from "@t3tools/client-runtime/implementation";
 import { issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { JiraBoardColumn } from "@t3tools/contracts";
+import type { JiraBoardColumn } from "@t3tools/contracts/issue";
 import { useGT, useMessages } from "gt-react";
 import { ArrowRightIcon } from "lucide-react";
 import { useState } from "react";

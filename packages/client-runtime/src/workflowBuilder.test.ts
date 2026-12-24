@@ -1,6 +1,8 @@
-import { EnvironmentId, type WorkflowDefinitionFiles } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WorkflowDefinitionFiles } from "@t3tools/contracts/workflow";
 import * as Effect from "effect/Effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 

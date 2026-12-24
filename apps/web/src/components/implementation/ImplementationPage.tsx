@@ -7,11 +7,8 @@ import {
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  type IssueListInput,
-  type JiraBoardColumn,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { IssueListInput, JiraBoardColumn } from "@t3tools/contracts/issue";
 import { Link, useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";

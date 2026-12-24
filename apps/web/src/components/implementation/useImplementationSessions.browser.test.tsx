@@ -9,19 +9,17 @@ import {
   IMPLEMENTATION_SESSION_PREFIX,
   type EnvironmentThreadState,
 } from "@t3tools/client-runtime/state/threads";
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
-  IssueTrackerKind,
-  MessageId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  type OrchestrationV2Run,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, MessageId, ProjectId, RunId } from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { orchestrationEnvironment } from "~/state/orchestration";
@@ -33,7 +31,7 @@ import {
 } from "~/state/threads";
 import { makeThreadFixture, makeThreadProjectionFixture } from "~/test-fixtures";
 import { act, render } from "../../../test/render";
-import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+
 import { environmentProjects } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import { OpenSpecPanel } from "./OpenSpecPanel";

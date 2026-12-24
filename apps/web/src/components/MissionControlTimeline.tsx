@@ -1,4 +1,5 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { formatElapsedDurationLabel } from "@t3tools/client-runtime/relative-time";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -15,7 +16,7 @@ import { useState } from "react";
 
 import { useClientSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
-import { formatElapsedDurationLabel, formatShortTimestamp } from "../timestampFormat";
+import { formatShortTimestamp } from "../timestampFormat";
 import type { Thread } from "../types";
 import {
   missionThreadKey,

@@ -1,10 +1,10 @@
+import { ScopedProjectRef } from "@t3tools/contracts/environment";
 import {
   threadIssueKeyOf,
-  type ThreadIssueKey,
-  type ScopedProjectRef,
-  type IssueState,
-  type JiraBoardColumn,
-} from "@t3tools/contracts";
+  ThreadIssueKey,
+  IssueState,
+  JiraBoardColumn,
+} from "@t3tools/contracts/issue";
 import { parseUrl } from "@t3tools/shared/url";
 import * as Option from "effect/Option";
 import { threadHasCaughtUpTo, type EnvironmentThreadState } from "./state/threadState.ts";

@@ -1,10 +1,10 @@
 import {
   WorkflowPlan,
   WorkflowRunStartInput,
-  type WorkflowBlock,
-  type WorkflowDefinitionFile,
-  type WorkflowDefinitionFiles,
-} from "@t3tools/contracts";
+  WorkflowBlock,
+  WorkflowDefinitionFile,
+  WorkflowDefinitionFiles,
+} from "@t3tools/contracts/workflow";
 import { isWebUrl } from "@t3tools/shared/url";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

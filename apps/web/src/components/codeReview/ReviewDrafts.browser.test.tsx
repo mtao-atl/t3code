@@ -1,18 +1,15 @@
 import { RegistryContext } from "@effect/atom-react";
-import {
-  AuthSourceControlWriteScope,
-  EnvironmentId,
-  ProjectId,
-  PullRequestOperationError,
-  SourceControlProviderKind,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PullRequestOperationError } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   parsePullRequestAnchor,
   pullRequestDiffPathMatches,
 } from "@t3tools/shared/pullRequestAnchor";
 import * as Effect from "effect/Effect";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";

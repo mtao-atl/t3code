@@ -1,13 +1,13 @@
 /// <reference lib="dom" />
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2ThreadProjectionJson } from "@t3tools/contracts/orchestrationV2";
 import {
-  OrchestrationV2ThreadProjectionJson,
-  ThreadId,
-  type PullRequestActivity,
-  type PullRequestChecks,
-  type PullRequestDetail,
-  type PullRequestListInput,
-  type PullRequestListResult,
-} from "@t3tools/contracts";
+  PullRequestActivity,
+  PullRequestChecks,
+  PullRequestDetail,
+  PullRequestListInput,
+  PullRequestListResult,
+} from "@t3tools/contracts/pullRequest";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

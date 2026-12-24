@@ -1,9 +1,13 @@
-import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import {
+  formatElapsedDurationLabel,
+  formatRelativeTimeLabel,
+} from "@t3tools/client-runtime/relative-time";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
-import { isDelegatedAppThread, type ScopedThreadRef } from "@t3tools/contracts";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { isDelegatedAppThread } from "@t3tools/contracts/orchestrationV2";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useGT, useMessages } from "gt-react";
 import { SearchIcon, XIcon } from "lucide-react";
@@ -11,7 +15,6 @@ import { useState } from "react";
 
 import { useNowMinute } from "../hooks/useNowMinute";
 import { cn } from "../lib/utils";
-import { formatElapsedDurationLabel } from "../timestampFormat";
 import type { Thread } from "../types";
 import { ThreadSubagentsPanel } from "./chat/ThreadSubagentsPanel";
 import { EnvironmentSubagentAvatar } from "./chat/V2LifecycleRow";

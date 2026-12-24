@@ -717,31 +717,27 @@ export function PullRequestsPage() {
     typedParsed.filters.checks === undefined ? baselineQuery.data?.entries : undefined,
   );
   const scrollRef = useRef<HTMLDivElement>(null);
-  const {
-    listedPullRequestTabStatuses,
-    groups,
-    entriesByStatsKey,
-    heldPullRequestsBySurface,
-  } = pullRequestGroups({
-    known: shownEntries,
-    // The baseline was read without typed qualifiers, and rows cannot be checked for `checks:`.
-    baseline:
-      typedParsed.filters.checks === undefined && baselineQuery.data !== null
-        ? shownBaseline
-        : undefined,
-    providers: baselineQuery.data?.providers ?? listData?.providers ?? [],
-    viewers,
-    involvement: search.involvement,
-    localFilters,
-    hasLocalFilters,
-    text: typedParsed.text,
-    answeredLocally: querySettled && !showingCarried,
-    baselineEmpty,
-    held: undefined,
-    authored: undefined,
-    reviewing: undefined,
-    partitionsWanted: false,
-  });
+  const { listedPullRequestTabStatuses, groups, entriesByStatsKey, heldPullRequestsBySurface } =
+    pullRequestGroups({
+      known: shownEntries,
+      // The baseline was read without typed qualifiers, and rows cannot be checked for `checks:`.
+      baseline:
+        typedParsed.filters.checks === undefined && baselineQuery.data !== null
+          ? shownBaseline
+          : undefined,
+      providers: baselineQuery.data?.providers ?? listData?.providers ?? [],
+      viewers,
+      involvement: search.involvement,
+      localFilters,
+      hasLocalFilters,
+      text: typedParsed.text,
+      answeredLocally: querySettled && !showingCarried,
+      baselineEmpty,
+      held: undefined,
+      authored: undefined,
+      reviewing: undefined,
+      partitionsWanted: false,
+    });
 
   const visibleStatsKeys = useRef({ key: filterKey, values: new Set<string>() });
   const [statsByRow, setStatsByRow] = useState<PullRequestDiffStats>(() => new Map());

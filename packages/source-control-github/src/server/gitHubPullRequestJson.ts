@@ -1023,6 +1023,11 @@ export function toPullRequestRows(
   };
 }
 
+function viewerDecisionOf(node: PullRequestRow | PullRequestRowLegacy) {
+  const vote = "viewerReview" in node ? nodesOf(node.viewerReview)[0] : undefined;
+  return vote && !vote.isMinimized ? toReviewDecision(vote.state) : null;
+}
+
 function toRow(
   entry: unknown,
   legacy: boolean,
@@ -1033,8 +1038,7 @@ function toRow(
   const dotCom = decodeRowDotCom(entry);
   const stack = Exit.isSuccess(dotCom) ? toStackMembership(dotCom.value) : undefined;
   const checks = decodeRowChecks(entry);
-  const vote = "viewerReview" in node ? nodesOf(node.viewerReview)[0] : undefined;
-  const viewerReviewDecision = vote && !vote.isMinimized ? toReviewDecision(vote.state) : null;
+  const viewerReviewDecision = viewerDecisionOf(node);
   const reviewRequests = nodesOf(node.reviewRequests).flatMap(
     (request): ReadonlyArray<ReviewRequestFields> => {
       const reviewer = request.requestedReviewer;

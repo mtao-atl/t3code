@@ -9,11 +9,12 @@ import {
   type PullRequestHostRead,
 } from "@t3tools/client-runtime/pull-request-list-merge";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId, PullRequestListInput } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestListInput } from "@t3tools/contracts/pullRequest";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { groupBy } from "effect/Array";
+import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { part, plural, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -470,7 +471,7 @@ function byRepository<T extends { entry: ReviewEntry }>(
   rows: readonly T[],
   pinned: ReadonlySet<string>,
 ) {
-  return Object.entries(groupBy(rows, ({ entry }) => entry.repository.toLowerCase())).sort(
+  return Object.entries(Arr.groupBy(rows, ({ entry }) => entry.repository.toLowerCase())).sort(
     ([a], [b]) => Number(pinned.has(b)) - Number(pinned.has(a)),
   );
 }

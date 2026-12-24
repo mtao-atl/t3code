@@ -1,5 +1,6 @@
-import type { EnvironmentId, WorkflowDefinitionFiles, WorkflowPlan } from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowDefinitionFiles, WorkflowPlan } from "@t3tools/contracts/workflow";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, type M } from "gt-i18n";
 
 import { atomCommandFailureMessage, runAtomCommand } from "./state/runtime.ts";

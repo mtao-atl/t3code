@@ -6,8 +6,9 @@ import {
   openSpecStages,
   type OpenSpecStage,
 } from "@t3tools/client-runtime/implementation";
-import { AuthOrchestrationOperateScope, type JiraBoardColumn } from "@t3tools/contracts";
-import { groupBy } from "effect/Array";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { JiraBoardColumn } from "@t3tools/contracts/issue";
+import * as Arr from "effect/Array";
 import { useGT } from "gt-react";
 import {
   ArchiveIcon,
@@ -413,7 +414,7 @@ export function ImplementationTickets(props: Overview | TicketBoardProps) {
   }
 
   function statusGroups(scope: "list" | "saved", items: readonly Row[]) {
-    const groups = groupBy(items, ({ entry }) => entry.state.name.toLowerCase());
+    const groups = Arr.groupBy(items, ({ entry }) => entry.state.name.toLowerCase());
     return Object.entries(groups)
       .sort(([a], [b]) => Number(a === "backlog") - Number(b === "backlog"))
       .map(([status, tickets]) => {
@@ -441,7 +442,7 @@ export function ImplementationTickets(props: Overview | TicketBoardProps) {
         );
       });
   }
-  const lanes = groupBy(all, (row) => row.session?.stage ?? "unstarted");
+  const lanes = Arr.groupBy(all, (row) => row.session?.stage ?? "unstarted");
   const options = [...(jira?.options ?? []), { value: "", label: gt`By status` }];
   const jiraLanes =
     !board || !jira
@@ -451,7 +452,7 @@ export function ImplementationTickets(props: Overview | TicketBoardProps) {
             column,
             lane: jira.rows.filter((row) => jiraColumnContains(column, row.entry.state)),
           }))
-        : Object.values(groupBy(rows, ({ entry }) => entry.state.name.toLowerCase())).map(
+        : Object.values(Arr.groupBy(rows, ({ entry }) => entry.state.name.toLowerCase())).map(
             (lane) => ({
               column: { name: lane[0].entry.state.name, statuses: [] },
               lane,

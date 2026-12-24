@@ -5,8 +5,8 @@ import {
   canPerformPullRequestAction,
 } from "@t3tools/client-runtime/pull-request-actions";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestDetail } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT, useMessages } from "gt-react";
 import {
   CheckIcon,

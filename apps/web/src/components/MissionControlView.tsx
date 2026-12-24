@@ -1,13 +1,16 @@
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import {
+  formatElapsedDurationLabel,
+  formatRelativeTimeLabel,
+} from "@t3tools/client-runtime/relative-time";
 import { parseThreadKey } from "@t3tools/client-runtime/state/entities";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import { Link } from "@tanstack/react-router";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -37,7 +40,6 @@ import { registerCommands } from "../shortcuts/dispatcher";
 import { useEnvironments } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { formatElapsedDurationLabel } from "../timestampFormat";
 import type { Project, Thread } from "../types";
 import { MissionAvatar, missionTeamAgents } from "./MissionControlTeam";
 import { MissionSideChats, type MissionPanel } from "./MissionControlThreadPane";

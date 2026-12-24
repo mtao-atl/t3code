@@ -16,16 +16,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { IMPLEMENTATION_SESSION_PREFIX } from "@t3tools/client-runtime/state/threads";
-import {
-  CommandId,
-  EnvironmentId,
-  IssueListEntry,
-  MessageId,
-  ThreadId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { IssueListEntry } from "@t3tools/contracts/issue";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, useGT, useMessages } from "gt-react";
 import { useContext } from "react";
 import {

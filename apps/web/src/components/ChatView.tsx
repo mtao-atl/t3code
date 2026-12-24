@@ -1335,14 +1335,14 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelSurface?.kind === "preview" && browserAvailable;
-  const threadWorkspace = !embedded && !poppedOut;
+  const isThreadWorkspace = !embedded && !poppedOut;
   const relatedSurface =
-    threadWorkspace &&
+    isThreadWorkspace &&
     isServerThread &&
     activeRightPanelSurface &&
     isThreadPaneSurface(activeRightPanelSurface);
   const rightPanelOpen = rightPanelState.isOpen && !relatedSurface;
-  const showThreadHeader = threadWorkspace && isServerThread && !rightPanelOpen;
+  const showThreadHeader = isThreadWorkspace && isServerThread && !rightPanelOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   // `usePanelPresence` keeps the last open value and compares it by identity, so it takes the
@@ -1364,7 +1364,7 @@ export default function ChatView(props: ChatViewProps) {
       ? withoutConversationSurfaces(rightPanelPresence.value)
       : rightPanelPresence.value;
   const renderedRightPanelSurfaces =
-    threadWorkspace && isServerThread
+    isThreadWorkspace && isServerThread
       ? (renderedRightPanelState?.surfaces ?? []).filter((surface) => !isThreadPaneSurface(surface))
       : (renderedRightPanelState?.surfaces ?? []);
   const renderedRightPanelSurface =
@@ -3357,7 +3357,7 @@ export default function ChatView(props: ChatViewProps) {
       terminalOpen: Boolean(terminalUiState.terminalOpen),
       previewFocus: isPreviewFocused(ownerDocument),
       previewOpen: previewPanelOpen,
-      missionControlPreview: threadWorkspace && isServerThread,
+      missionControlPreview: isThreadWorkspace && isServerThread,
       rightPanelOpen,
       editableFocus: isEditableFocused(eventTarget),
       modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
@@ -5067,7 +5067,7 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {threadWorkspace ? (
+      {isThreadWorkspace ? (
         <MissionControlThreadPane
           parent={activeThread}
           parentPanel={sideChatParentPanel}

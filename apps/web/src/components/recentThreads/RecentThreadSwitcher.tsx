@@ -16,13 +16,10 @@ import {
   movedThreadCopyKeys,
   resolveListedAncestorThreadRef,
 } from "@t3tools/client-runtime/state/threads";
-import {
-  isListedThreadLineage,
-  type EnvironmentMachineKind,
-  type KeybindingCommand,
-  type ProjectIconColor,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
+import { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import { ProjectIconColor } from "@t3tools/contracts/project";
 import { isMacPlatform, type ShortcutEventLike } from "@t3tools/shared/keybindings";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { useRouter, type AnyRouter } from "@tanstack/react-router";

@@ -242,6 +242,15 @@ const hoursLabel = (count: number, resolve: M) =>
 const daysLabel = (count: number, resolve: M) =>
   resolve(msg({ context: "days, abbreviated" })`${{ count }}d`);
 
+/** Keep seconds visible for short runs, without the "ago" on relative timestamps. */
+export function formatElapsedDurationLabel(isoDate: string, nowMs: number, resolve: M): string {
+  const elapsedMs = nowMs - Date.parse(isoDate);
+  if (Number.isNaN(elapsedMs)) return "";
+  if (elapsedMs < 5000) return resolve(msg("just now"));
+  if (elapsedMs < MINUTE_MS) return secondsLabel(Math.floor(elapsedMs / 1000), resolve);
+  return formatCompactRelativeElapsed(elapsedMs, resolve);
+}
+
 /** Pass nowMs to match a parent-driven render tick. */
 export function formatExpiresInLabel(
   isoDate: string,

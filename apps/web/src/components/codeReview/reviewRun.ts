@@ -1,6 +1,8 @@
 import type { EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import type { MessageId, OrchestrationV2Run, RunId, ScopedThreadRef } from "@t3tools/contracts";
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 
 export type ReviewEntry = EnvironmentPullRequestEntry;

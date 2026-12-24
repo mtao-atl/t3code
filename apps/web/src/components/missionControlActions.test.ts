@@ -1,4 +1,4 @@
-import { RuntimeRequestId, RunId } from "@t3tools/contracts";
+import { RuntimeRequestId, RunId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 import { makeThreadFixture } from "../test-fixtures";
 import { missionControlAction } from "./missionControlActions";

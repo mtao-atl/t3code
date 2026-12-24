@@ -612,7 +612,9 @@ const make = Effect.gen(function* () {
                 host: project.host,
                 scope: project.scope,
                 state: input.state,
-                ...(input.includeJiraBoards && cursor === undefined && project.tracker === "jira"
+                ...(input.includeJiraBoards &&
+                continuing === undefined &&
+                project.tracker === "jira"
                   ? { includeJiraBoards: true }
                   : {}),
                 ...(input.jiraBoard ? { jiraBoardId: input.jiraBoard.id } : {}),

@@ -5,7 +5,7 @@ import {
   workflowBlocks,
   type BlockKind,
 } from "@t3tools/client-runtime/workflow-builder";
-import type { WorkflowBlock } from "@t3tools/contracts";
+import type { WorkflowBlock } from "@t3tools/contracts/workflow";
 import { useGT, useMessages } from "gt-react";
 import {
   ArrowRightIcon,

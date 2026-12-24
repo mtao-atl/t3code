@@ -1,11 +1,6 @@
 /// <reference lib="dom" />
-import {
-  ThreadId,
-  type IssueDetail,
-  type IssueListResult,
-  type IssueTrackerKind,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { IssueDetail, IssueListResult, IssueTrackerKind } from "@t3tools/contracts/issue";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import { T3_HOME } from "../e2e.config.ts";

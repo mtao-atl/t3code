@@ -9,15 +9,13 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
-import {
-  AuthOrchestrationOperateScope,
-  clampManagedRuntimeMode,
-  isRuntimeModeAbove,
-  type RuntimeRequestId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
+import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, useMessages } from "gt-react";
 
 import { useComposerDraftStore } from "../composerDraftStore";

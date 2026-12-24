@@ -27,18 +27,16 @@ import {
 import { partitionProjectionSubagents } from "@t3tools/client-runtime/state/thread-subagents";
 import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
 import { workflowOneLine } from "@t3tools/client-runtime/workflows";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   THREAD_RUN_EXCERPT_BATCH_SIZE,
   isOrchestrationV2WorkActive,
   orchestrationV2SubagentDisplayStatus,
-  type EnvironmentId,
-  type OrchestrationV2Subagent,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useNowMinute } from "../hooks/useNowMinute";

@@ -6,7 +6,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { isObject } from "effect/Predicate";
+import * as Predicate from "effect/Predicate";
 import type {
   IssueActor,
   IssueCapabilities,
@@ -117,7 +117,7 @@ function fieldValue(raw: unknown): string {
   if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") {
     return String(raw).trim();
   }
-  if (!isObject(raw)) return "";
+  if (!Predicate.isObject(raw)) return "";
   if (raw.type === "doc") return adfToMarkdown(raw).trim();
   const label = raw.displayName ?? raw.name ?? raw.value;
   return typeof label === "string" ? label.trim() : "";
@@ -129,8 +129,8 @@ function issueFields({ fields, names }: JiraApi.JiraIssue, origin: string) {
     if (name && value) rows.push({ name, value, ...(url ? { url } : {}) });
   }
   function reference(name: string, raw: unknown) {
-    if (!isObject(raw) || typeof raw.key !== "string" || !raw.key) return;
-    const title = isObject(raw.fields) ? fieldValue(raw.fields.summary) : "";
+    if (!Predicate.isObject(raw) || typeof raw.key !== "string" || !raw.key) return;
+    const title = Predicate.isObject(raw.fields) ? fieldValue(raw.fields.summary) : "";
     add(
       name,
       title ? `${raw.key} · ${title}` : raw.key,
@@ -155,14 +155,14 @@ function issueFields({ fields, names }: JiraApi.JiraIssue, origin: string) {
   }
   if (Array.isArray(fields.issuelinks)) {
     for (const link of fields.issuelinks) {
-      if (!isObject(link) || !isObject(link.type)) continue;
+      if (!Predicate.isObject(link) || !Predicate.isObject(link.type)) continue;
       reference(fieldValue(link.type.inward), link.inwardIssue);
       reference(fieldValue(link.type.outward), link.outwardIssue);
     }
   }
   if (Array.isArray(fields.attachment)) {
     for (const attachment of fields.attachment) {
-      if (!isObject(attachment)) continue;
+      if (!Predicate.isObject(attachment)) continue;
       const file = typeof attachment.content === "string" ? URL.parse(attachment.content) : null;
       add(
         label("attachment", "Attachments"),

@@ -4,13 +4,11 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { excerptRows, fileDiffRows } from "@t3tools/client-runtime/review-guide-tour";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthSourceControlWriteScope,
-  type PullRequestReviewCommentDraft,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PullRequestReviewCommentDraft } from "@t3tools/contracts/pullRequest";
 import type { FileDiffMetadata } from "@pierre/diffs";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 import { msg, useGT, useMessages } from "gt-react";
 import {

@@ -1,5 +1,6 @@
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { THREAD_JUMP_KEYBINDING_COMMANDS, type ScopedThreadRef } from "@t3tools/contracts";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 

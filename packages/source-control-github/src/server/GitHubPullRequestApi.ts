@@ -2400,6 +2400,10 @@ export const make = Effect.gen(function* () {
     );
 
   type SearchQuery = NonNullable<ReturnType<typeof searchQuery>>;
+  const searchRows = (legacy: boolean, variables: typeof LenientPullRequestSearch.variables.Type) =>
+    legacy ? client.PullRequestSearchLegacy(variables) : client.PullRequestSearch(variables);
+  const listRows = (legacy: boolean, variables: typeof LenientPullRequestList.variables.Type) =>
+    legacy ? client.PullRequestListLegacy(variables) : client.PullRequestList(variables);
   const searchWithStacks = (
     list: SearchQuery & {
       readonly first: number;
@@ -2630,14 +2634,14 @@ export const make = Effect.gen(function* () {
           continues ? requestedRows : fallbackMaxRows,
           (after, rows) =>
             (continues
-              ? (legacy ? client.PullRequestSearchLegacy : client.PullRequestSearch)({
+              ? searchRows(legacy, {
                   ...query,
                   first: pageRows(rows),
                   after,
                   stats: true,
                   brief: false,
                 }).pipe(Effect.map((result) => toPage(toPullRequestRows(result.search, legacy))))
-              : (legacy ? client.PullRequestListLegacy : client.PullRequestList)({
+              : listRows(legacy, {
                   owner,
                   name,
                   viewer: query.viewer,
@@ -2776,7 +2780,7 @@ export const make = Effect.gen(function* () {
           const list = { ...query, first: pageRows(rows), after };
           const whole = stacks
             ? searchWithStacks({ ...list, brief })
-            : (legacy ? client.PullRequestSearchLegacy : client.PullRequestSearch)({
+            : searchRows(legacy, {
                 ...list,
                 stats: false,
                 brief,

@@ -1,8 +1,9 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { clampManagedRuntimeMode, type ScopedProjectRef } from "@t3tools/contracts";
+import { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { clampManagedRuntimeMode } from "@t3tools/contracts/managedPolicy";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import {
